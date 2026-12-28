@@ -188,7 +188,7 @@ Cara Webb,,,Adult,V,F,,Hikers
 | history | No | V or N (veteran/new), for leaders |
 | gender | No | M or F (Male/Female accepted; normalized internally), for leaders |
 | parent | No | Pipe-separated parent names when relevant for an adult row |
-| friend_group | No | Any label shared by leaders who must be at the same center, e.g. `Hikers`. One group per leader. Blank means free agent |
+| friend_group | No | Any label, spelled the same way for all leaders who must be at the same center, e.g. `Hikers`. One group per leader. Blank means free agent |
 
 **Leader assignment modes (apply to both Adult and Young Adult rows):**
 
@@ -211,7 +211,7 @@ Cara Webb,,,Adult,V,F,,Hikers
 - `main.py` prints each friend group and its size at the start. A group of size 1 often means a misspelled label
 - A friend group must fit in the open leader spots at one center, with at most 3 leaders per crew. Otherwise the run is infeasible
 - Children go to their parent's center, so a friend group of parents also brings its children there. The run is also infeasible if those children break another rule, such as the supervision group limit
-- When a run is infeasible, `main.py` names the friend groups that likely cause it. If it names none, another rule is the cause
+- When a run is infeasible, `main.py` spends up to 20 seconds looking for friend groups to clear so that the roster can be solved. If it names none, check the other rules first
 - All leaders (Adult and Young Adult, regardless of placement mode) count toward the 2–3 adults per crew totals
 - `main.py` only loads **`Adult` and `Young Adult`** rows from this file. Optional **`Youth`** rows are supported in validation/normalization for roster-style exports; they are not consumed by the solver entrypoint
 

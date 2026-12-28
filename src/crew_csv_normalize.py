@@ -145,7 +145,7 @@ def normalize_crews_dataframe(df: pl.DataFrame) -> pl.DataFrame:
 
 
 def normalize_crews_csv_file(input_path: Path, output_path: Path | None = None) -> pl.DataFrame:
-    df = pl.read_csv(input_path)
+    df = pl.read_csv(input_path, infer_schema=False)
     result = normalize_crews_dataframe(df)
     result.write_csv(output_path if output_path is not None else input_path)
     return result

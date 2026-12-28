@@ -28,7 +28,7 @@ Place these CSV files in `data/clean/`:
 
 1. **`buddies_YEAR.csv`** - Youth information and friend preferences
 2. **`crews_YEAR.csv`** - Adult assignments to centers/crews
-3. **`historical_crews.csv`** - Past crew assignments
+3. **`historical_crews.csv`** - Past crew assignments (optional)
 
 ## New Features (2026)
 
@@ -36,6 +36,7 @@ Place these CSV files in `data/clean/`:
 - **`--analyze-clusters`** - Generate friend cluster visualization
 - **Supervision Groups** - Add `supervision_group` column (max 2 per center per group)
 - **Anti-Buddy Lists** - Add `anti_buddy` column (pipe-separated names)
+- **Adult Friend Groups** - Add `friend_group` column to the crews CSV (same label means same center)
 - **Flexible Adults** - Leave `Crew` blank for algorithm assignment
 
 ## Output

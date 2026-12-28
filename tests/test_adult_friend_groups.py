@@ -15,20 +15,20 @@ CENTERS = [CenterConfig('Alpha', 5), CenterConfig('Beta', 5)]
 FREE_AGENTS = [(f'Adult {i} Free', '', '', 'Adult', '') for i in range(5)]
 
 
-def _group(size: int, center: str = '') -> list[tuple[str, ...]]:
-    """Members' names sort between the free agents' names."""
-    return [(f'Adult {i} Group', center if i == 0 else '', '', 'Adult', 'Hikers') for i in range(size)]
+def _group(size: int, center: str = '', label: str = 'Hikers') -> list[tuple[str, ...]]:
+    """Members' names sort between the free agents' names. Only the first member gets ``center``."""
+    return [(f'Adult {i} {label}', center if i == 0 else '', '', 'Adult', label) for i in range(size)]
 
 
-def _build(rows: list[tuple[str, ...]], youth: list[Youth], **limits: int) -> tuple:
+def _build(rows: list[tuple[str, ...]], youth: list[Youth], center_configs: list[CenterConfig] = CENTERS) -> tuple:
     crews = pl.DataFrame(rows, schema=['name', 'Center', 'Crew', 'role', 'friend_group'], orient='row')
-    centers, center_only, unassigned = get_centers_from_adults_df(crews, CENTERS)
-    cfg = Config(**{'min_crew_size': 1, 'min_adults_per_crew': 1, 'max_adults_per_crew': 2, **limits})
+    centers, center_only, unassigned = get_centers_from_adults_df(crews, center_configs)
+    cfg = Config(min_crew_size=1, min_adults_per_crew=1, max_adults_per_crew=2)
     return centers, *create_crew_assignment_model(cfg, youth, centers, center_only, unassigned)
 
 
-def _solve(rows: list[tuple[str, ...]], youth: list[Youth], **limits: int) -> Assignments | None:
-    centers, model, person_crew, adult_crew = _build(rows, youth, **limits)
+def _solve(rows: list[tuple[str, ...]], youth: list[Youth]) -> Assignments | None:
+    centers, model, person_crew, adult_crew = _build(rows, youth)
     solver = cp_model.CpSolver()
     solver.parameters.num_search_workers = 4
     if solver.Solve(model) not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
@@ -50,52 +50,50 @@ def test_group_of_ten_shares_a_center(fixed_center: str) -> None:
     placed = _solve([*_group(10, fixed_center), *FREE_AGENTS], [])
 
     assert placed is not None
-    group_centers = _centers_of(placed, 'Group')
-    assert len(group_centers) == 1
-    assert group_centers <= {fixed_center or 'Alpha', fixed_center or 'Beta'}
+    group_centers = _centers_of(placed, 'Hikers')
+    assert group_centers in ([{fixed_center}] if fixed_center else [{'Alpha'}, {'Beta'}])
     assert _centers_of(placed, 'Free') == {'Alpha', 'Beta'} - group_centers
 
 
 def test_pre_placed_member_pulls_the_group() -> None:
     fixed = ('Pat', 'Beta', 'B01', 'Adult', 'Hikers')
     placed = _solve([fixed, *_group(4), *FREE_AGENTS, ('Extra', '', '', 'Adult', '')], [])
-    assert placed is not None and _centers_of(placed, 'Group') == {'Beta'}
+    assert placed is not None and _centers_of(placed, 'Hikers') == {'Beta'}
 
 
 def test_members_at_different_centers_raise() -> None:
     rows = [*_group(3, 'Alpha'), ('Pat', 'Beta', 'B01', 'Adult', 'Hikers')]
-    with pytest.raises(ValueError, match="'Hikers' has leaders at different centers.*Pat.*Adult 0 Group"):
+    with pytest.raises(ValueError, match="'Hikers' has leaders at different centers.*Pat.*Adult 0 Hikers"):
         _solve(rows, [])
 
 
 def test_youth_rules_follow_the_group() -> None:
     """Yan is in the group with Kid's parent, so Kid and Yan's buddy pick join the group's center."""
     yan = ('Yan', '', '', 'Young Adult', 'Hikers')
-    youth = [_youth('Kid', parent_name='Adult 0 Group'), _youth('Yan', first_choice='Pal'), _youth('Pal')]
+    youth = [_youth('Kid', parent_name='Adult 0 Hikers'), _youth('Yan', first_choice='Pal'), _youth('Pal')]
     placed = _solve([yan, *_group(5), *FREE_AGENTS], youth)
 
     assert placed is not None
-    centers = {placed.name_to_center[name] for name in ('Yan', 'Kid', 'Pal', 'Adult 0 Group')}
+    centers = {placed.name_to_center[name] for name in ('Yan', 'Kid', 'Pal', 'Adult 0 Hikers')}
     assert len(centers) == 1
 
 
-def _members(label: str, size: int) -> list[tuple[str, ...]]:
-    return [(f'{label} {i}', '', '', 'Adult', label) for i in range(size)]
-
-
 @pytest.mark.parametrize(
-    ('rows', 'expected'),
+    ('sizes', 'valid_answers'),
     [
-        ([*_members('Big', 11), *_members('Small', 3)], ['Big']),
-        ([*_members('One', 6), *_members('Three', 6), *_members('Two', 6)], ['One', 'Three', 'Two']),
-        ([*_members('Small', 3)], []),
+        ({'Big': 11, 'Small': 6}, [['Big']]),
+        ({'Big': 11, 'Huge': 11, 'Small': 3}, [['Big', 'Huge']]),
+        ({'One': 9, 'Three': 9, 'Two': 9, 'Zed': 3}, [['One'], ['Three'], ['Two'], ['Zed']]),
+        ({'Small': 3}, [[]]),
+        ({}, [[]]),
     ],
-    ids=['too big for a center', 'only conflict together', 'not the cause'],
+    ids=['one too big', 'two too big', 'only conflict together', 'too few leaders', 'no groups'],
 )
-def test_infeasible_run_names_the_blocking_groups(rows: list[tuple[str, ...]], expected: list[str]) -> None:
-    """Each center holds at most ten leaders."""
-    _centers, model, _person_crew, _adult_crew = _build(rows, [])
-    assert find_blocking_friend_groups(model, num_workers=4) == expected
+def test_infeasible_run_names_the_groups_to_clear(sizes: dict[str, int], valid_answers: list[list[str]]) -> None:
+    """Three centers hold ten leaders each and need at least five."""
+    rows = [row for label, size in sizes.items() for row in _group(size, label=label)]
+    _centers, model, _person_crew, _adult_crew = _build(rows, [], [*CENTERS, CenterConfig('Gamma', 5)])
+    assert find_blocking_friend_groups(model, num_workers=4) in valid_answers
 
 
 @pytest.mark.parametrize(('raw', 'expected'), [(' Hikers ', 'Hikers'), (2, '2'), (0, '0'), ('  ', None), (None, None)])

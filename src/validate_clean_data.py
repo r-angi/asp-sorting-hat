@@ -346,7 +346,7 @@ def validate_clean_data(
     if report.errors:
         return report
 
-    crews_raw = pl.read_csv(crews_path)
+    crews_raw = pl.read_csv(crews_path, infer_schema=False)
     buddies_raw = pl.read_csv(buddies_path)
 
     if 'history' in crews_raw.columns and 'new/vet' in crews_raw.columns:
