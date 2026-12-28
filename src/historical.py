@@ -1,19 +1,9 @@
-"""Historical-crews dataset writers.
+"""Append finalized assignments workbooks to ``data/clean/historical_crews.csv``.
 
-Two flows append to ``data/clean/historical_crews.csv``:
-
-- :func:`convert_crews_to_historical` — for the in-flight ``crews_{year}.csv``
-  (the one used to seed the solver). Used to backfill prior years.
-- :func:`append_assignments_final_to_historical` — for the archived
-  ``data/results/<year>/<vN>/assignments_<year>.csv`` snapshot (default slot
-  is ``v1`` per year, with ``2025`` defaulting to ``v2`` where the finalized
-  roster lives), after manual edits.
-
-Both write the same three-column shape: ``name``, ``crew_year``, ``is_leader``.
-The deduplication key is the row tuple itself, so re-runs are idempotent.
+Rows have three columns: ``name``, ``crew_year`` and ``is_leader``. Whole rows
+are deduplicated, so re-runs are idempotent.
 """
 
-import os
 from pathlib import Path
 
 import polars as pl
@@ -29,36 +19,6 @@ def ensure_historical_leader_column(df: pl.DataFrame) -> pl.DataFrame:
         "historical crews frame must include an 'is_leader' column (or legacy 'is_adult'); "
         f"got columns {df.columns!r}"
     )
-    """Convert crews data to historical_crews format and append to ``historical_crews.csv``.
-
-    Args:
-        crews_path: Path to the crews CSV file (e.g., ``./data/clean/crews_2024.csv``).
-        year: Year to append to crew names.
-    """
-    if not os.path.exists(crews_path) or not crews_path.endswith('.csv'):
-        raise ValueError(f'File {crews_path} does not exist or is not a csv')
-
-    crews_df = pl.read_csv(crews_path)
-
-    historical_df = (
-        crews_df.with_columns(
-            [
-                pl.concat_str([pl.col('Crew'), pl.lit(str(year))], separator=' ').alias('crew_year'),
-                pl.col('role')
-                .cast(pl.Utf8)
-                .str.strip_chars()
-                .is_in(['Adult', 'Young Adult'])
-                .alias('is_leader'),
-            ]
-        ).select(['name', 'crew_year', 'is_leader'])
-    )
-
-    historical_path = './data/clean/historical_crews.csv'
-    if not os.path.exists(historical_path):
-        historical_df.write_csv(historical_path)
-        return
-    existing_df = ensure_historical_leader_column(pl.read_csv(historical_path))
-    pl.concat([existing_df, historical_df]).unique().write_csv(historical_path)
 
 
 def default_versioned_assignments_path(year: int, *, results_root: Path | str = './data/results') -> Path:
@@ -78,7 +38,7 @@ def assignments_final_to_historical_df(assignments_df: pl.DataFrame, year: int) 
     Rows with blank ``Crew`` are skipped (e.g. unassigned placeholders).
 
     Trip leaders (``Role`` of ``Adult`` or ``Young Adult``) become ``is_leader`` true;
-    ``Youth`` is false, consistent with :func:`convert_crews_to_historical`.
+    ``Youth`` is false.
     """
     required = {'Name', 'Crew', 'Role'}
     missing = required - set(assignments_df.columns)

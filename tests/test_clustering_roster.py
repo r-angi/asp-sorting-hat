@@ -6,13 +6,6 @@ from src.clustering import render_cluster_roster_table
 from src.models import Adult, Center, Crew, Youth
 
 
-class _FakeSolver:
-    """Adapter matching :class:`AssignmentsLookup`; ``Value(var) -> var``."""
-
-    def Value(self, var: int) -> int:  # pragma: no cover - trivial
-        return var
-
-
 def test_render_cluster_roster_writes_nonempty_png(tmp_path: Path) -> None:
     """Build a toy assignment and assert roster export produces bytes on disk."""
     adult_a = Adult(name='Pat Parent')
@@ -56,11 +49,7 @@ def test_render_cluster_roster_writes_nonempty_png(tmp_path: Path) -> None:
     east = Center(name='East', crews=[Crew(name='crew_e')])
     centers = [east, west]
 
-    person_crew: dict[tuple[str, str, str], int] = {
-        ('Alice', 'West', 'crew_a'): 1,
-        ('Bob', 'West', 'crew_b'): 1,
-        ('Charlie', 'East', 'crew_e'): 1,
-    }
+    name_to_center = {'Alice': 'West', 'Bob': 'West', 'Charlie': 'East', 'Pat Parent': 'West'}
 
     cohesion = {
         'cluster_0': {
@@ -76,8 +65,7 @@ def test_render_cluster_roster_writes_nonempty_png(tmp_path: Path) -> None:
         clusters,
         cohesion,
         centers,
-        _FakeSolver(),
-        person_crew,
+        name_to_center,
         youth_list,
         str(out_file),
         buddy_weights={'Alice': 4.0, 'Bob': 0.0, 'Charlie': 0.0},

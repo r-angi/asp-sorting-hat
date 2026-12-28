@@ -9,15 +9,16 @@ sparse ``person_crew`` dict on ``ctx``. ``person_crew.get(key, 0)`` is the
 safe lookup.
 """
 
+from collections import defaultdict
 from collections.abc import Sequence
 from typing import Final, cast
 
 from ortools.sat.python import cp_model
 
-from src.linear_program.adult_placement import adult_presence_at_center
 from src.linear_program.context import ModelContext, PersonCrewVars
 from src.linear_program.leader_aggregates import crew_attribute_total
 from src.models import Youth
+from src.schema import FRIEND_CHOICE_WEIGHTS
 
 ObjectiveTerm = cp_model.LinearExpr | int
 
@@ -52,33 +53,25 @@ def _is_zero(value: cp_model.LinearExpr | int) -> bool:
     return isinstance(value, int) and value == 0
 
 
-def _is_one(value: cp_model.LinearExpr | int) -> bool:
-    return isinstance(value, int) and value == 1
-
-
 def _same_center_term(
     model: cp_model.CpModel,
-    youth_at_center: cp_model.LinearExpr | int,
-    friend_at_center: cp_model.LinearExpr | int,
+    youth_at_center: cp_model.IntVar | int,
+    friend_at_center: cp_model.IntVar | int,
     weight: int,
     label: str,
 ) -> ObjectiveTerm | None:
-    """Return ``weight * AND(youth_at_center, friend_at_center)`` as an objective term.
+    """Return ``weight * AND(youth_at_center, friend_at_center)`` as a term to maximize.
 
-    Short-circuits when either side is the constant 0 or 1 to avoid building
-    redundant Booleans for forced placements (e.g. Young Adult fixed crews).
+    Only the upper bound on the AND is posted, so ``weight`` must not be negative.
     """
     if _is_zero(youth_at_center) or _is_zero(friend_at_center):
         return None
-    if _is_one(youth_at_center):
-        return cast(ObjectiveTerm, weight * friend_at_center)
-    if _is_one(friend_at_center):
+    if isinstance(friend_at_center, int):
         return cast(ObjectiveTerm, weight * youth_at_center)
 
     same_center = model.NewBoolVar(label)
-    model.Add(same_center <= youth_at_center)
-    model.Add(same_center <= friend_at_center)
-    model.Add(same_center >= youth_at_center + friend_at_center - 1)
+    model.AddImplication(same_center, youth_at_center)
+    model.AddImplication(same_center, friend_at_center)
     return cast(ObjectiveTerm, weight * same_center)
 
 
@@ -87,52 +80,38 @@ def add_friend_preference_objectives(ctx: ModelContext) -> list[ObjectiveTerm]:
 
     Friend choices may name another youth (buddy roster) or an Adult / Young Adult.
     Youth-youth same-center bonuses use ``cfg.friend_weight``; youth-adult bonuses
-    use ``cfg.adult_friend_weight`` (must be set).
-
-    Weights:
-        First choice: 4, Second: 2, Third: 1.
+    use ``cfg.adult_friend_weight`` (must be set). Two youth who pick each other
+    share one term per center with their weights added together.
     """
     cfg = ctx.cfg
     adult_w = cfg.adult_friend_weight
     assert adult_w is not None
 
-    objective_terms: list[ObjectiveTerm] = []
-    weights = (4, 2, 1)
-
+    pair_weights: dict[tuple[str, str], int] = defaultdict(int)
     for youth in ctx.youth_list:
-        choices = (youth.first_choice, youth.second_choice, youth.third_choice)
-        for friend, weight in zip(choices, weights):
+        for choice, weight in FRIEND_CHOICE_WEIGHTS.items():
+            friend = getattr(youth, choice)
             if friend is None:
                 continue
-
             if friend in ctx.youth_dict:
-                youth_w = cfg.friend_weight * weight
-                for center in ctx.centers:
-                    term = _same_center_term(
-                        ctx.model,
-                        ctx.at_center[(youth.name, center.name)],
-                        ctx.at_center[(friend, center.name)],
-                        youth_w,
-                        f'same_center_{youth.name}_{friend}_{center.name}',
-                    )
-                    if term is not None:
-                        objective_terms.append(term)
+                pair = (min(youth.name, friend), max(youth.name, friend))
+                pair_weights[pair] += cfg.friend_weight * weight
             elif friend in ctx.leaders_by_name:
-                leader = ctx.leaders_by_name[friend]
-                w = adult_w * weight
-                for center in ctx.centers:
-                    presence = adult_presence_at_center(leader, center, ctx.adult_crew)
-                    if presence is None:
-                        continue
-                    term = _same_center_term(
-                        ctx.model,
-                        ctx.at_center[(youth.name, center.name)],
-                        presence,
-                        w,
-                        f'same_center_adult_{youth.name}_{friend}_{center.name}',
-                    )
-                    if term is not None:
-                        objective_terms.append(term)
+                pair_weights[(youth.name, friend)] += adult_w * weight
+
+    objective_terms: list[ObjectiveTerm] = []
+    for (name, friend), weight in pair_weights.items():
+        friend_at_center = ctx.at_center if friend in ctx.youth_dict else ctx.leader_at_center
+        for center in ctx.centers:
+            term = _same_center_term(
+                ctx.model,
+                ctx.at_center[(name, center.name)],
+                friend_at_center[(friend, center.name)],
+                weight,
+                f'same_center_{name}_{friend}_{center.name}',
+            )
+            if term is not None:
+                objective_terms.append(term)
 
     return objective_terms
 
@@ -222,7 +201,7 @@ def _center_bucket_sum(
     value: str,
     center_name: str,
 ) -> cp_model.LinearExpr | int:
-    """Count regular youth at ``center_name`` with ``attribute == value``."""
+    """Count youth at ``center_name`` with ``attribute == value``."""
     terms: list[cp_model.LinearExpr | int] = [ctx.at_center[(y.name, center_name)] for y in ctx.regular_youth if getattr(y, attribute) == value]
     if not terms:
         return 0

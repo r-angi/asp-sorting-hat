@@ -8,6 +8,7 @@ whole solver.
 
 from typing import Literal
 
+import pytest
 from ortools.sat.python import cp_model
 
 from src.config import Config
@@ -394,3 +395,71 @@ def test_flexible_ya_does_not_satisfy_driver_minimum() -> None:
     )
     _solver, status = _solve(model)
     assert status == cp_model.INFEASIBLE
+
+
+@pytest.mark.parametrize("placement", [PlacementMode.CENTER_ONLY, PlacementMode.UNASSIGNED])
+def test_solver_placed_past_leader_is_kept_off_youth_crew(placement: PlacementMode) -> None:
+    """With only one crew available, a youth and their past leader cannot both be placed."""
+    youth = _make_youth("Kid")
+    centers = [_make_center("CenterA", [Crew(name="A01")])]
+    fixed_center = "CenterA" if placement == PlacementMode.CENTER_ONLY else None
+    leaders: list[Leader] = [_make_adult("PastLeader", placement=placement, fixed_center=fixed_center)]
+    pools = {
+        "center_only_adults": leaders if placement == PlacementMode.CENTER_ONLY else [],
+        "unassigned_adults": leaders if placement == PlacementMode.UNASSIGNED else [],
+    }
+    cfg = Config(min_crew_size=1, max_crew_size=6, min_adults_per_crew=1, max_adults_per_crew=3)
+
+    model, _person, _adult = create_crew_assignment_model(cfg, [youth], centers, **pools)
+    _solver, status = _solve(model)
+    assert status in (cp_model.OPTIMAL, cp_model.FEASIBLE)
+
+    youth.past_leaders = ["PastLeader"]
+    model, _person, _adult = create_crew_assignment_model(cfg, [youth], centers, **pools)
+    _solver, status = _solve(model)
+    assert status == cp_model.INFEASIBLE
+
+
+@pytest.mark.parametrize(
+    "named_by_kid",
+    [{"parent_name": "Adam"}, {"first_choice": "Adam"}, {"past_leaders": ["Adam"]}],
+    ids=["parent", "buddy", "past_leader"],
+)
+def test_symmetry_break_skips_leaders_named_by_youth(named_by_kid: dict[str, str | list[str]]) -> None:
+    """A leader named by a youth may sit on a later crew than a matching leader sorted after them."""
+    kid = _make_youth("Kid")
+    centers = [_make_center("CenterA", [Crew(name="A01"), Crew(name="A02")])]
+    unassigned = [_make_adult(name, placement=PlacementMode.UNASSIGNED) for name in ("Adam", "Zed")]
+    cfg = Config(min_crew_size=1, max_crew_size=6, min_adults_per_crew=1, max_adults_per_crew=3)
+
+    def status_with_adam_after_zed(youth: Youth) -> int:
+        model, _person, adult_crew = create_crew_assignment_model(cfg, [youth], centers, unassigned_adults=unassigned)
+        model.Add(adult_crew["Adam", "CenterA", "A02"] == 1)
+        model.Add(adult_crew["Zed", "CenterA", "A01"] == 1)
+        _solver, status = _solve(model)
+        return status
+
+    named_kid = kid.model_copy(update=named_by_kid)
+    assert status_with_adam_after_zed(kid) == cp_model.INFEASIBLE
+    assert status_with_adam_after_zed(named_kid) == cp_model.OPTIMAL
+
+
+def test_mutual_buddy_picks_earn_both_weights() -> None:
+    """Two youth who pick each other earn the sum of both picks, not just one of them."""
+    ann, bob = _make_youth("Ann"), _make_youth("Bob")
+    ann.first_choice = "Bob"
+    bob.third_choice = "Ann"
+    crews = [
+        Crew(name=name, adults=[_make_adult(f"Driver{name}", fixed_center="CenterA", fixed_crew=name)])
+        for name in ("A01", "A02")
+    ]
+    centers = [_make_center("CenterA", crews)]
+    cfg = Config(
+        min_crew_size=1, max_crew_size=6, min_adults_per_crew=1, max_adults_per_crew=3,
+        friend_weight=1, year_weight=0, center_balance_softness=1,
+    )
+
+    model, _person, _adult = create_crew_assignment_model(cfg, [ann, bob], centers)
+    solver, status = _solve(model)
+    assert status == cp_model.OPTIMAL
+    assert solver.ObjectiveValue() == 4 + 1

@@ -18,6 +18,9 @@ ALLOWED_HISTORY: Final[frozenset[str]] = frozenset({"V", "N"})
 ALLOWED_YEAR: Final[frozenset[str]] = frozenset({"Fr", "So", "Jr", "Sr"})
 ADULT_ROLES: Final[frozenset[str]] = frozenset({"Adult", "Young Adult"})
 
+# Points for a buddy pick at the same center, in preference order.
+FRIEND_CHOICE_WEIGHTS: Final[dict[str, int]] = {"first_choice": 4, "second_choice": 2, "third_choice": 1}
+
 GENDER_NORMALIZATION: Final[dict[str, str]] = {
     "M": "M",
     "F": "F",

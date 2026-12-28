@@ -1,82 +1,40 @@
-"""Write the solver's assignment output to a CSV (default: ``data/results/assignments_<year>.csv``)."""
+"""Write final assignments to a CSV."""
 
-from collections.abc import Sequence
-from itertools import chain
 from pathlib import Path
 
 import polars as pl
-from ortools.sat.python import cp_model
 
+from src.assignments import Assignments, Placement
 from src.models import Center, Leader, Youth
 
 
-def _row(*, center_name: str, crew_name: str, name: str, role: str,
-         gender: str | None, year: str, history: str | None) -> dict[str, str]:
+def _row(placement: Placement, person: Youth | Leader, year: str) -> dict[str, str]:
+    center_name, crew_name = placement
     return {
         'Center': center_name,
         'Crew': crew_name,
-        'Name': name,
-        'Role': role,
-        'Gender': gender or '',
+        'Name': person.name,
+        'Role': person.role,
+        'Gender': person.gender or '',
         'Year': year,
-        'History': history or '',
+        'History': person.history or '',
     }
 
 
 def write_results_to_csv(
-    solver: cp_model.CpSolver,
-    person_crew: dict[tuple[str, str, str], cp_model.IntVar],
+    assignments: Assignments,
     youth_list: list[Youth],
+    leaders: list[Leader],
     centers: list[Center],
-    year: int,
-    adult_crew: dict[tuple[str, str, str], cp_model.IntVar] | None = None,
-    unassigned_adults: Sequence[Leader] | None = None,
-    center_only_adults: Sequence[Leader] | None = None,
-    *,
-    assignments_csv_path: Path | None = None,
-) -> Path:
-    """Emit one row per (youth or leader, crew) placement.
-
-    Pre-assigned leaders come from ``crew.adults`` (typed instances). Flexible
-    leaders (Adult / Young Adult, center-only + unassigned) come from the matching
-    ``adult_crew`` Boolean — collapsed into one loop using ``itertools.chain``.
-
-    When ``assignments_csv_path`` is omitted, writes ``./data/results/assignments_<year>.csv``.
-    Returns the path written.
-    """
-    output_file = assignments_csv_path or Path('./data/results') / f'assignments_{year}.csv'
-    output_file.parent.mkdir(parents=True, exist_ok=True)
-
-    flex_pool: list[Leader] = list(chain(center_only_adults or [], unassigned_adults or []))
+    output_file: Path,
+) -> None:
+    """Emit one row per placed person, grouped by crew with youth first."""
     rows: list[dict[str, str]] = []
-
     for center in centers:
         for crew in center.crews:
-            for youth in youth_list:
-                key = (youth.name, center.name, crew.name)
-                if key not in person_crew or solver.Value(person_crew[key]) != 1:
-                    continue
-                rows.append(_row(
-                    center_name=center.name, crew_name=crew.name, name=youth.name,
-                    role='Youth', gender=youth.gender, year=youth.year, history=youth.history,
-                ))
-
-            for leader in crew.adults:
-                rows.append(_row(
-                    center_name=center.name, crew_name=crew.name, name=leader.name,
-                    role=leader.role, gender=leader.gender, year='', history=leader.history,
-                ))
-
-            if adult_crew is not None:
-                for leader in flex_pool:
-                    key = (leader.name, center.name, crew.name)
-                    if key not in adult_crew or solver.Value(adult_crew[key]) != 1:
-                        continue
-                    rows.append(_row(
-                        center_name=center.name, crew_name=crew.name, name=leader.name,
-                        role=leader.role, gender=leader.gender, year='', history=leader.history,
-                    ))
+            placement = (center.name, crew.name)
+            rows += [_row(placement, y, y.year) for y in youth_list if assignments.youth.get(y.name) == placement]
+            rows += [_row(placement, a, '') for a in leaders if assignments.leaders.get(a.name) == placement]
 
     pl.DataFrame(rows).write_csv(output_file)
     print(f'\nResults written to {output_file}')
-    return output_file

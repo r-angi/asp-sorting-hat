@@ -10,10 +10,6 @@ Two paths:
 
 Fresh solver writes land under ``data/results/<year>/vN`` with the next unused
 integer ``N`` (``v1``, ``v2``, …).
-
-The re-analysis path uses a plain ``dict[(name, center, crew), int]`` rather
-than a ``CpSolver``; downstream analysis / writer / clustering helpers accept
-either via a thin :class:`AssignmentsLookup` wrapper.
 """
 
 import argparse
@@ -25,12 +21,15 @@ import polars as pl
 from ortools.sat.python import cp_model
 
 from src.analysis import (
-    PersonCrew,
-    SolverLike,
     calculate_friend_match_buckets,
     calculate_friend_scores,
     print_crew_assignments,
     status_to_string,
+)
+from src.assignments import (
+    Assignments,
+    extract_assignments,
+    load_assignments_from_csv,
     synthesize_centers_from_assignments,
 )
 from src.clustering import analyze_clusters
@@ -39,6 +38,7 @@ from src.dashboard import render_center_dashboard
 from src.data_loaders import (
     all_friends_are_valid,
     all_parents_are_valid,
+    fill_young_adults_from_buddy_forms,
     get_centers_from_adults_df,
     get_historical_youth_leaders,
     get_youth_from_buddy_form_df,
@@ -91,67 +91,46 @@ def allocate_next_versioned_run_dir(results_base: Path, year: int) -> Path:
     return run_dir
 
 
-class AssignmentsLookup:
-    """Adapter that exposes ``Value(var)`` over a precomputed assignments dict.
-
-    ``person_crew`` already holds raw 0/1 ints for the re-analysis path, so
-    ``Value(var)`` returns ``var`` unchanged (mirroring ``cp_model.CpSolver.Value``
-    for the optimization path where ``var`` is an ``IntVar``).
-    """
-
-    def Value(self, var: object) -> int:
-        if not isinstance(var, int):
-            raise TypeError('AssignmentsLookup.Value only accepts ints from the precomputed assignments dict')
-        return var
-
-
-def load_assignments_from_csv(
-    assignments_csv: Path,
+def _write_reports(
+    year: int,
+    run_dir: Path,
+    assignments: Assignments,
     youth_list: list[Youth],
     centers: list[Center],
-) -> dict[tuple[str, str, str], int]:
-    """Load a saved assignments workbook into a sparse ``(name, center, crew) -> 1`` dict.
-
-    When the crews scaffold (``centers``) is non-empty, its ``(Center, Crew)``
-    pairs are used as a typo guard against stray rows; an empty scaffold (e.g.
-    all leaders are ``CENTER_ONLY`` so :func:`get_centers_from_adults_df`
-    returns ``[]``) skips that gate so placements still load.
-    """
-    if not assignments_csv.is_file():
-        raise FileNotFoundError(
-            f'Assignments CSV not found: {assignments_csv}. '
-            'Solve first to populate data/results/<year>/vN/assignments_<year>.csv, '
-            'or pass matching --year and --cluster-analysis-only --version vN.'
-        )
-    assignments_df = pl.read_csv(assignments_csv).with_columns(
-        pl.col('Center').cast(pl.Utf8, strict=False),
-        pl.col('Crew').cast(pl.Utf8, strict=False),
-    )
-    youth_names = {y.name for y in youth_list}
-    valid_pairs = {(center.name, crew.name) for center in centers for crew in center.crews}
-
-    assigned: dict[tuple[str, str, str], int] = {}
-    for row in assignments_df.iter_rows(named=True):
-        name, center, crew = row['Name'], row['Center'], row['Crew']
-        if name not in youth_names or not center or not crew:
-            continue
-        if valid_pairs and (center, crew) not in valid_pairs:
-            continue
-        assigned[(name, center, crew)] = 1
-    return assigned
-
-
-def _print_friend_scores(
-    solver: SolverLike,
-    person_crew: PersonCrew,
-    youth_list: list[Youth],
-    centers: list[Center],
+    *,
+    include_clusters: bool,
 ) -> None:
-    center_scores, avg_score = calculate_friend_scores(solver, person_crew, youth_list, centers)
+    """Print the summaries and render the dashboard and cluster visuals for one run folder."""
+    assignments_csv = run_dir / f'assignments_{year}.csv'
+    name_to_center = assignments.name_to_center
+    center_names = [center.name for center in centers]
+
+    print_crew_assignments(assignments, youth_list, centers)
+
+    friend_scores, average_score = calculate_friend_scores(youth_list, name_to_center, center_names)
+    buddy_match_counts = calculate_friend_match_buckets(youth_list, name_to_center, center_names)
+    render_center_dashboard(
+        assignments_csv=assignments_csv,
+        output_path=run_dir / f'center_dashboard_{year}.png',
+        year=year,
+        friend_scores=friend_scores,
+        buddy_match_counts=buddy_match_counts,
+    )
+
+    if include_clusters:
+        analyze_clusters(
+            youth_list,
+            assignments,
+            centers,
+            year=year,
+            output_dir=str(run_dir),
+            assignments_csv=assignments_csv,
+        )
+
     print('=' * 50)
     print('Algorithm Friend Scores:')
-    print(f'Center scores: {center_scores}')
-    print(f'Average score: {avg_score}')
+    print(f'Center scores: {friend_scores}')
+    print(f'Average score: {average_score}')
 
 
 def analyze_existing_assignments(
@@ -167,45 +146,18 @@ def analyze_existing_assignments(
     print('ANALYZING EXISTING ASSIGNMENTS (--cluster-analysis-only)')
     print('=' * 50)
 
-    run_root = results_root / str(year) / version_label
-    assignments_csv = run_root / f'assignments_{year}.csv'
+    run_dir = results_root / str(year) / version_label
+    assignments_csv = run_dir / f'assignments_{year}.csv'
     print(f'Source CSV: {assignments_csv}')
 
-    person_crew = load_assignments_from_csv(assignments_csv, youth_list, centers)
-    solver = AssignmentsLookup()
-
-    effective_centers = centers if centers else synthesize_centers_from_assignments(person_crew)
+    assignments = load_assignments_from_csv(assignments_csv, youth_list, centers)
     if not centers:
-        synthesized = [(c.name, [crew.name for crew in c.crews]) for c in effective_centers]
+        centers = synthesize_centers_from_assignments(assignments)
+        synthesized = [(c.name, [crew.name for crew in c.crews]) for c in centers]
         print(f'Centers (synthesized from assignments workbook): {synthesized}')
 
-    print_crew_assignments(solver, person_crew, youth_list, effective_centers)
-
-    center_friend_scores, _ = calculate_friend_scores(solver, person_crew, youth_list, effective_centers)
-    buddy_match_counts = calculate_friend_match_buckets(solver, person_crew, youth_list, effective_centers)
-
-    print(f'\nRegenerating dashboard and cluster visuals under {run_root}')
-
-    render_center_dashboard(
-        assignments_csv=assignments_csv,
-        output_path=run_root / f'center_dashboard_{year}.png',
-        year=year,
-        friend_scores=center_friend_scores,
-        buddy_match_counts=buddy_match_counts,
-    )
-
-    regular_youth = [y for y in youth_list if y.role == 'Youth']
-    analyze_clusters(
-        regular_youth,
-        solver,
-        person_crew,
-        effective_centers,
-        year=year,
-        output_dir=str(run_root),
-        assignments_csv=assignments_csv,
-    )
-
-    _print_friend_scores(solver, person_crew, youth_list, effective_centers)
+    print(f'\nRegenerating dashboard and cluster visuals under {run_dir}')
+    _write_reports(year, run_dir, assignments, youth_list, centers, include_clusters=True)
 
 
 def _configure_solver(cfg: Config) -> cp_model.CpSolver:
@@ -227,7 +179,7 @@ def run_optimization(
     cfg: Config | None = None,
 ) -> None:
     """Run the optimization and optionally analyze clusters."""
-    cfg = cfg or Config.default()
+    cfg = cfg or Config()
 
     model, person_crew, adult_crew = create_crew_assignment_model(
         cfg,
@@ -250,50 +202,12 @@ def run_optimization(
     run_dir = allocate_next_versioned_run_dir(RESULTS_DIR, year)
     print(f'\nWriting run artifacts under {run_dir}')
 
-    print_crew_assignments(
-        solver,
-        person_crew,
-        youth_list,
-        centers,
-        adult_crew=adult_crew,
-        center_only_adults=center_only_adults,
-        unassigned_adults=unassigned_adults,
-    )
-    write_results_to_csv(
-        solver,
-        person_crew,
-        youth_list,
-        centers,
-        year=year,
-        adult_crew=adult_crew,
-        unassigned_adults=unassigned_adults,
-        center_only_adults=center_only_adults,
-        assignments_csv_path=run_dir / f'assignments_{year}.csv',
-    )
+    assignments = extract_assignments(solver, person_crew, adult_crew, centers)
+    preassigned_leaders = [leader for center in centers for crew in center.crews for leader in crew.adults]
+    leaders = [*preassigned_leaders, *center_only_adults, *unassigned_adults]
+    write_results_to_csv(assignments, youth_list, leaders, centers, run_dir / f'assignments_{year}.csv')
 
-    center_friend_scores, _ = calculate_friend_scores(solver, person_crew, youth_list, centers)
-    buddy_match_counts = calculate_friend_match_buckets(solver, person_crew, youth_list, centers)
-    render_center_dashboard(
-        assignments_csv=run_dir / f'assignments_{year}.csv',
-        output_path=run_dir / f'center_dashboard_{year}.png',
-        year=year,
-        friend_scores=center_friend_scores,
-        buddy_match_counts=buddy_match_counts,
-    )
-
-    if analyze_clusters_flag:
-        regular_youth = [y for y in youth_list if y.role == 'Youth']
-        analyze_clusters(
-            regular_youth,
-            solver,
-            person_crew,
-            centers,
-            year=year,
-            output_dir=str(run_dir),
-            assignments_csv=run_dir / f'assignments_{year}.csv',
-        )
-
-    _print_friend_scores(solver, person_crew, youth_list, centers)
+    _write_reports(year, run_dir, assignments, youth_list, centers, include_clusters=analyze_clusters_flag)
 
 
 def _parse_cli_run_version(version_raw: str) -> str:
@@ -373,6 +287,9 @@ def main() -> None:
     youth_df = pl.read_csv(CLEAN_DATA_DIR / f'buddies_{year}.csv')
     youth_list = get_youth_from_buddy_form_df(youth_df)
     centers, center_only_adults, unassigned_adults = get_centers_from_adults_df(adult_crew_df, center_configs)
+    pre_placed_leaders = [leader for center in centers for crew in center.crews for leader in crew.adults]
+    all_leaders = [*pre_placed_leaders, *center_only_adults, *unassigned_adults]
+    fill_young_adults_from_buddy_forms(all_leaders, youth_list)
 
     historical_path = CLEAN_DATA_DIR / 'historical_crews.csv'
     if historical_path.is_file():
@@ -399,7 +316,7 @@ def main() -> None:
 
     print('\nInitial Data:')
     print(f'Buddy picks referencing Adult/YA leaders (not buddy-roster youths): {adult_only_buddy_picks}')
-    print(f'Total youth: {len(youth_list)}')
+    print(f'Buddy forms: {len(youth_list)}')
     print(f'Youth with parents: {len([y for y in youth_list if y.parent_name])}')
     print(f'Youth with siblings: {len([y for y in youth_list if y.siblings_list])}')
     print(f'Centers: {[(c.name, len(c.crews)) for c in centers]}')

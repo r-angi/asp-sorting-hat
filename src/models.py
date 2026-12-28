@@ -118,11 +118,6 @@ class Crew(BaseModel):
         """Set of leader names — useful for ``name in crew.adult_names`` membership."""
         return {a.name for a in self.adults}
 
-    @cached_property
-    def adult_by_name(self) -> dict[str, Leader]:
-        """Name-to-leader lookup for metadata access without scanning the list."""
-        return {a.name: a for a in self.adults}
-
 
 class Center(BaseModel):
     """A trip center with one or more crews."""
