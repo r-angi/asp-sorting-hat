@@ -10,39 +10,28 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from main import (
-    allocate_next_versioned_run_dir,
-    load_assignments_from_csv,
-    normalize_run_version_label,
-)
+from main import allocate_next_versioned_run_dir, normalize_run_version_label
 from src.analysis import (
+    calculate_buddy_weight_samples,
+    calculate_buddy_weights_by_name,
     calculate_first_choice_same_center_pct_by_center,
     calculate_friend_choice_stats,
     calculate_friend_match_buckets,
     calculate_friend_scores,
-    calculate_youth_buddy_weights_by_name,
-    calculate_youth_total_buddy_weight_samples,
-    synthesize_centers_from_assignments,
 )
+from src.assignments import Assignments, load_assignments_from_csv, synthesize_centers_from_assignments
 from src.clustering import analyze_clusters, merge_friend_clusters_into_assignments_csv
 from src.models import Center, Crew, Youth
 
 
-class _FakeSolver:
-    def Value(self, var: int) -> int:  # pragma: no cover - trivial
-        return var
-
-
 def test_calculate_friend_scores_empty_youth_returns_zeros() -> None:
-    centers = [Center(name='Fayette', crews=[Crew(name='F01')])]
-    scores, avg = calculate_friend_scores(_FakeSolver(), {}, [], centers)
+    scores, avg = calculate_friend_scores([], {}, ['Fayette'])
     assert scores == {'Fayette': 0.0}
     assert avg == 0.0
 
 
 def test_calculate_friend_choice_stats_empty_youth_returns_zero_pcts() -> None:
-    centers = [Center(name='Fayette', crews=[Crew(name='F01')])]
-    stats = calculate_friend_choice_stats(_FakeSolver(), {}, [], centers)
+    stats = calculate_friend_choice_stats([], {})
     assert stats == {
         'first_choice_pct': 0.0,
         'second_choice_pct': 0.0,
@@ -52,14 +41,12 @@ def test_calculate_friend_choice_stats_empty_youth_returns_zero_pcts() -> None:
 
 
 def test_calculate_friend_match_buckets_empty_inputs_return_zero_buckets() -> None:
-    centers = [Center(name='Fayette', crews=[Crew(name='F01')])]
-    buckets = calculate_friend_match_buckets(_FakeSolver(), {}, [], centers)
+    buckets = calculate_friend_match_buckets([], {}, ['Fayette'])
     assert buckets == {'Fayette': {0: 0, 1: 0, 2: 0, 3: 0}}
 
 
 def test_calculate_friend_match_buckets_counts_same_center_friend_picks() -> None:
     """A 3-youth crew at one center: anchor matches all three picks; friends match 1 pick each."""
-    centers = [Center(name='Fayette', crews=[Crew(name='F01')])]
     youth_list = [
         Youth(name='Anna', year='Fr', gender='F', history='N',
               first_choice='Bob',  second_choice='Cara', third_choice='Dan'),
@@ -70,36 +57,32 @@ def test_calculate_friend_match_buckets_counts_same_center_friend_picks() -> Non
         Youth(name='Dan',  year='Sr', gender='M', history='N',
               first_choice=None,   second_choice=None,   third_choice=None),
     ]
-    person_crew: dict[tuple[str, str, str], int] = {
-        ('Anna', 'Fayette', 'F01'): 1,
-        ('Bob',  'Fayette', 'F01'): 1,
-        ('Cara', 'Fayette', 'F01'): 1,
-        ('Dan',  'Fayette', 'F01'): 1,
+    youth_centers = {
+        'Anna': 'Fayette',
+        'Bob': 'Fayette',
+        'Cara': 'Fayette',
+        'Dan': 'Fayette',
     }
 
-    buckets = calculate_friend_match_buckets(_FakeSolver(), person_crew, youth_list, centers)
+    buckets = calculate_friend_match_buckets(youth_list, youth_centers, ['Fayette'])
 
     assert buckets == {'Fayette': {0: 1, 1: 2, 2: 0, 3: 1}}
 
 
 def test_calculate_friend_match_buckets_ignores_cross_center_picks() -> None:
     """Friend picks landing at a different center don't count as same-center matches."""
-    centers = [
-        Center(name='A', crews=[Crew(name='A1')]),
-        Center(name='B', crews=[Crew(name='B1')]),
-    ]
     youth_list = [
         Youth(name='Anna', year='Fr', gender='F', history='N',
               first_choice='Bob', second_choice=None, third_choice=None),
         Youth(name='Bob',  year='So', gender='M', history='V',
               first_choice='Anna', second_choice=None, third_choice=None),
     ]
-    person_crew: dict[tuple[str, str, str], int] = {
-        ('Anna', 'A', 'A1'): 1,
-        ('Bob',  'B', 'B1'): 1,
+    youth_centers = {
+        'Anna': 'A',
+        'Bob': 'B',
     }
 
-    buckets = calculate_friend_match_buckets(_FakeSolver(), person_crew, youth_list, centers)
+    buckets = calculate_friend_match_buckets(youth_list, youth_centers, ['A', 'B'])
 
     assert buckets == {
         'A': {0: 1, 1: 0, 2: 0, 3: 0},
@@ -108,7 +91,6 @@ def test_calculate_friend_match_buckets_ignores_cross_center_picks() -> None:
 
 
 def test_first_choice_same_center_pct_by_center_matches_bucket_fixture() -> None:
-    centers = [Center(name='Fayette', crews=[Crew(name='F01')])]
     youth_list = [
         Youth(name='Anna', year='Fr', gender='F', history='N',
               first_choice='Bob',  second_choice='Cara', third_choice='Dan'),
@@ -119,36 +101,34 @@ def test_first_choice_same_center_pct_by_center_matches_bucket_fixture() -> None
         Youth(name='Dan',  year='Sr', gender='M', history='N',
               first_choice=None,   second_choice=None,   third_choice=None),
     ]
-    person_crew: dict[tuple[str, str, str], int] = {
-        ('Anna', 'Fayette', 'F01'): 1,
-        ('Bob',  'Fayette', 'F01'): 1,
-        ('Cara', 'Fayette', 'F01'): 1,
-        ('Dan',  'Fayette', 'F01'): 1,
+    youth_centers = {
+        'Anna': 'Fayette',
+        'Bob': 'Fayette',
+        'Cara': 'Fayette',
+        'Dan': 'Fayette',
     }
-    pct, cohort = calculate_first_choice_same_center_pct_by_center(_FakeSolver(), person_crew, youth_list, centers)
+    pct, cohort = calculate_first_choice_same_center_pct_by_center(youth_list, youth_centers, ['Fayette'])
     assert pct == {'Fayette': 75.0}
     assert cohort == 75.0
 
 
 def test_total_buddy_weight_samples_match_expected_weights() -> None:
-    centers = [Center(name='Fayette', crews=[Crew(name='F01')])]
     youth_list = [
         Youth(name='Anna', year='Fr', gender='F', history='N',
               first_choice='Bob', second_choice=None, third_choice=None),
         Youth(name='Bob',  year='So', gender='M', history='V',
               first_choice='Anna', second_choice=None, third_choice=None),
     ]
-    person_crew: dict[tuple[str, str, str], int] = {
-        ('Anna', 'Fayette', 'F01'): 1,
-        ('Bob',  'Fayette', 'F01'): 1,
+    youth_centers = {
+        'Anna': 'Fayette',
+        'Bob': 'Fayette',
     }
-    per_center, overall = calculate_youth_total_buddy_weight_samples(_FakeSolver(), person_crew, youth_list, centers)
+    per_center, overall = calculate_buddy_weight_samples(youth_list, youth_centers, ['Fayette'])
     assert sorted(overall) == sorted([4.0, 4.0])
     assert sorted(per_center['Fayette']) == sorted([4.0, 4.0])
 
 
-def test_calculate_youth_buddy_weights_by_name_is_per_person_flat_dict() -> None:
-    centers = [Center(name='Fayette', crews=[Crew(name='F01')])]
+def test_calculate_buddy_weights_by_name_is_per_person_flat_dict() -> None:
     youth_list = [
         Youth(name='Anna', year='Fr', gender='F', history='N',
               first_choice='Bob',  second_choice='Cara', third_choice='Dan'),
@@ -159,13 +139,13 @@ def test_calculate_youth_buddy_weights_by_name_is_per_person_flat_dict() -> None
         Youth(name='Dan',  year='Sr', gender='M', history='N',
               first_choice=None,   second_choice=None, third_choice=None),
     ]
-    person_crew: dict[tuple[str, str, str], int] = {
-        ('Anna', 'Fayette', 'F01'): 1,
-        ('Bob',  'Fayette', 'F01'): 1,
-        ('Cara', 'Fayette', 'F01'): 1,
-        ('Dan',  'Fayette', 'F01'): 1,
+    youth_centers = {
+        'Anna': 'Fayette',
+        'Bob': 'Fayette',
+        'Cara': 'Fayette',
+        'Dan': 'Fayette',
     }
-    weights = calculate_youth_buddy_weights_by_name(_FakeSolver(), person_crew, youth_list, centers)
+    weights = calculate_buddy_weights_by_name(youth_list, youth_centers)
     assert weights['Anna'] == 7.0
     assert weights['Bob'] == 4.0
     assert weights['Cara'] == 4.0
@@ -173,33 +153,17 @@ def test_calculate_youth_buddy_weights_by_name_is_per_person_flat_dict() -> None
 
 
 def test_synthesize_centers_from_assignments_groups_by_center_and_crew() -> None:
-    person_crew: dict[tuple[str, str, str], int] = {
-        ('Anna', '1', '101'): 1,
-        ('Bob', '1', '101'): 1,
-        ('Cara', '1', '102'): 1,
-        ('Dan', '2', '201'): 1,
-    }
-    centers = synthesize_centers_from_assignments(person_crew)
-    assert [c.name for c in centers] == ['1', '2']
-    assert [crew.name for crew in centers[0].crews] == ['101', '102']
-    assert [crew.name for crew in centers[1].crews] == ['201']
-    assert all(crew.adults == [] for c in centers for crew in c.crews)
-
-
-def test_synthesize_centers_from_assignments_skips_zero_and_empty() -> None:
-    person_crew: dict[tuple[str, str, str], int] = {
-        ('Anna', '1', '101'): 1,
-        ('Bob', '1', '101'): 0,
-        ('Cara', '', '102'): 1,
-        ('Dan', '2', ''): 1,
-    }
-    centers = synthesize_centers_from_assignments(person_crew)
-    assert [c.name for c in centers] == ['1']
-    assert [crew.name for crew in centers[0].crews] == ['101']
+    assignments = Assignments(
+        youth={'Anna': ('1', '101'), 'Bob': ('1', '101'), 'Cara': ('1', '102')},
+        leaders={'Coach': ('2', '201')},
+    )
+    centers = synthesize_centers_from_assignments(assignments)
+    crews_by_center = {center.name: [crew.name for crew in center.crews] for center in centers}
+    assert crews_by_center == {'1': ['101', '102'], '2': ['201']}
 
 
 def test_synthesize_centers_from_assignments_empty_input_returns_empty_list() -> None:
-    assert synthesize_centers_from_assignments({}) == []
+    assert synthesize_centers_from_assignments(Assignments(youth={}, leaders={})) == []
 
 
 def test_normalize_run_version_label_accepts_digit_and_prefix_forms() -> None:
@@ -233,21 +197,21 @@ def test_load_assignments_from_csv_loads_when_centers_empty(
             {'Center': '1', 'Crew': '102', 'Name': 'Bob', 'Role': 'Youth'},
             {'Center': '2', 'Crew': '201', 'Name': 'Cara', 'Role': 'Youth'},
             {'Center': '2', 'Crew': '201', 'Name': 'Coach', 'Role': 'Adult'},
+            {'Center': '2', 'Crew': '', 'Name': 'Dan', 'Role': 'Youth'},
+            {'Center': '2', 'Crew': '201', 'Name': 'Off Roster', 'Role': 'Youth'},
         ],
     )
     youth_list = [
         Youth(name='Anna', year='Fr', gender='F', history='N'),
         Youth(name='Bob', year='So', gender='M', history='V'),
         Youth(name='Cara', year='Jr', gender='F', history='V'),
+        Youth(name='Dan', year='Sr', gender='M', history='N'),
     ]
 
     assigned = load_assignments_from_csv(csv_path, youth_list, centers=[])
 
-    assert assigned == {
-        ('Anna', '1', '101'): 1,
-        ('Bob', '1', '102'): 1,
-        ('Cara', '2', '201'): 1,
-    }
+    assert assigned.youth == {'Anna': ('1', '101'), 'Bob': ('1', '102'), 'Cara': ('2', '201')}
+    assert assigned.leaders == {'Coach': ('2', '201')}
 
 
 def test_load_assignments_from_csv_filters_to_scaffold_when_present(
@@ -269,7 +233,7 @@ def test_load_assignments_from_csv_filters_to_scaffold_when_present(
 
     assigned = load_assignments_from_csv(csv_path, youth_list, centers)
 
-    assert assigned == {('Anna', '1', '101'): 1}
+    assert assigned == Assignments(youth={'Anna': ('1', '101')}, leaders={})
 
 
 def test_allocate_next_versioned_run_dir_starts_at_v1_and_increments(tmp_path: Path) -> None:
@@ -308,10 +272,8 @@ def test_analyze_clusters_handles_empty_centers(tmp_path: Path) -> None:
             first_choice='Anna', second_choice=None, third_choice=None,
         ),
     ]
-    person_crew: dict[tuple[str, str, str], int] = {}
-
     result = analyze_clusters(
-        youth_list, _FakeSolver(), person_crew, centers=[],
+        youth_list, Assignments(youth={}, leaders={}), centers=[],
         year=2099, output_dir=str(tmp_path),
     )
 

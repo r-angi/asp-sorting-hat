@@ -53,14 +53,14 @@ The system takes youth preferences (buddy forms) and assigns each youth to a cre
 
 The system optimizes multiple objectives with configurable weights:
 
-1. **Friend preferences (youth roster and leaders)** — `friend_weight` (default 2) / `adult_friend_weight` (defaults to `friend_weight`)
+1. **Friend preferences (youth roster and leaders)** — `friend_weight` (default 3) / `adult_friend_weight` (defaults to `friend_weight`)
    - The "at least one pick at the youth's center" rule above is hard for both buddy-roster picks and leader picks; weights below are the soft tie-breaker that decides *which* of multiple eligible centers the solver prefers when freedom remains.
    - **Youth / Young Adult on the buddy roster**: first / second / third choice in the same center earns +4 / +2 / +1 points (each multiplied by `friend_weight`).
    - **Adult / Young Adult on `crews_YEAR.csv` only** (leader name used as a buddy pick): +4 / +2 / +1 points × `adult_friend_weight`. As above, both the same-center hard rule and the different-crew separation rule apply uniformly to leader picks.
    - Young Adult buddy-form rows still use the youth path when the pick is another roster youth; leader picks use the adult path when the pick is not on the buddy roster.
    - Printed friend scores summarize youth-to-youth matches only (leader picks are enforced in the objective but omitted from that summary).
 
-2. **Youth Gender Diversity** (`gender_weight`, default=1)
+2. **Youth Gender Diversity** (`gender_weight`, default=2)
    - Rewards crews that have a balanced male/female ratio among youth
    - Uses minimum of M/F count as the score
 
@@ -249,21 +249,16 @@ Adjustable parameters in the `Config` class (`src/config.py`):
 
 - `min_crew_size` / `max_crew_size` — total people per crew, youth plus leaders (defaults 5–7)
 - `min_adults_per_crew` / `max_adults_per_crew` — leader counts per crew (defaults 2–3)
-- `friend_weight` — buddy-roster friend same-center preferences (default 2)
+- `friend_weight` — buddy-roster friend same-center preferences (default 3)
 - `adult_friend_weight` — same-center preference toward a leader named on the crews CSV (default: same as `friend_weight`)
-- `gender_weight` — youth gender diversity (default 1)
+- `gender_weight` — youth gender diversity (default 2)
 - `year_weight` — youth year diversity (default 1)
 - `history_weight` — youth veteran/new mix (default 1)
 - `center_gender_weight` / `center_year_weight` / `center_history_weight` — center-vs-fleet proportional balance penalties for youth gender, year, and history (default 1 each; see Optimization Objectives §5)
+- `center_balance_softness` — multiplies every friend, crew and leader term, but not the center penalties (default 4, so center balance has a quarter of its nominal weight)
 - `adult_gender_weight` — adult leader gender balance (default 1)
 - `adult_history_weight` — adult leader veteran/new balance (default 1)
 - `solver_max_time_seconds` / `solver_num_workers` / `solver_relative_gap_limit` / `solver_log_progress` — CP-SAT runtime knobs
-
-Factory helpers:
-
-- `Config.with_high_friend_weight()` / `Config.with_high_diversity()` — bias the objective mix for experiments
-- `Config.with_fast()` — short time limit + loose gap, for iteration / smoke runs
-- `Config.with_optimal()` — long time limit + tight gap, for final solves
 
 ## Usage
 

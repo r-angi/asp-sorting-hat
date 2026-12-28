@@ -59,15 +59,6 @@ from src.linear_program.objectives import (
 from src.models import Center, Leader, PlacementMode, Youth
 
 
-def _ya_fixed_crew(youth_name: str, centers: list[Center]) -> tuple[str, str] | None:
-    """Find the (center, crew) where a Young Adult is pre-assigned, or ``None``."""
-    for center in centers:
-        for crew in center.crews:
-            if youth_name in crew.adult_names:
-                return (center.name, crew.name)
-    return None
-
-
 def _build_leader_feasible_centers(
     centers: list[Center],
     center_only_adults: Sequence[Leader] | None = None,
@@ -120,9 +111,6 @@ def _compute_eligibility(
     - **Siblings**: each youth's eligible centers are intersected (transitively)
       with every sibling's, so the sibling-center constraint never has to compare
       across centers neither youth could reach.
-    - **Young Adult** (``role == 'Young Adult'``): exactly one entry, the YA's
-      pre-placed crew. Production buddy CSVs do not include YAs, so this branch
-      mostly serves test fixtures that promote a Youth to a YA.
 
     An empty list is allowed (the solver then reports infeasibility via the
     ``add_one_crew_per_youth`` constraint).
@@ -132,13 +120,6 @@ def _compute_eligibility(
 
     allowed_centers: dict[str, set[str]] = {}
     for y in youth_list:
-        if y.role == 'Young Adult':
-            placement = _ya_fixed_crew(y.name, centers)
-            if placement is None:
-                raise ValueError(f'Young Adult {y.name!r} not found in any crew')
-            allowed_centers[y.name] = {placement[0]}
-            continue
-
         if y.parent_names_list:
             parents_feasible: list[set[str]] = []
             for parent in y.parent_names_list:
@@ -168,12 +149,6 @@ def _compute_eligibility(
 
     eligibility: EligibilityMap = {}
     for y in youth_list:
-        if y.role == 'Young Adult':
-            placement = _ya_fixed_crew(y.name, centers)
-            assert placement is not None
-            eligibility[y.name] = [placement]
-            continue
-
         parents = set(y.parent_names_list)
         past = set(y.past_leaders)
         keys: list[tuple[str, str]] = []
@@ -314,7 +289,6 @@ def create_crew_assignment_model(
         cfg=cfg,
         model=model,
         youth_list=youth_list,
-        regular_youth=[y for y in youth_list if y.role == 'Youth'],
         youth_dict={y.name: y for y in youth_list},
         centers=centers,
         centers_by_name=centers_by_name,

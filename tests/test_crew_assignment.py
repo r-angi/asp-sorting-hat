@@ -42,7 +42,7 @@ def test_data() -> dict[str, Any]:
             youth.past_leaders = historical_youth_leaders[youth.name]
     
     # Create and solve model
-    cfg = Config.default()
+    cfg = Config()
     model, person_crew, adult_crew = create_crew_assignment_model(
         cfg, youth_list, centers, center_only_adults, unassigned_adults
     )

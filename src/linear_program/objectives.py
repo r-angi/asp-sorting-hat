@@ -18,6 +18,7 @@ from ortools.sat.python import cp_model
 from src.linear_program.context import ModelContext, PersonCrewVars
 from src.linear_program.leader_aggregates import crew_attribute_total
 from src.models import Youth
+from src.schema import FRIEND_CHOICE_WEIGHTS
 
 ObjectiveTerm = cp_model.LinearExpr | int
 
@@ -81,9 +82,6 @@ def add_friend_preference_objectives(ctx: ModelContext) -> list[ObjectiveTerm]:
     Youth-youth same-center bonuses use ``cfg.friend_weight``; youth-adult bonuses
     use ``cfg.adult_friend_weight`` (must be set). Two youth who pick each other
     share one term per center with their weights added together.
-
-    Weights:
-        First choice: 4, Second: 2, Third: 1.
     """
     cfg = ctx.cfg
     adult_w = cfg.adult_friend_weight
@@ -91,8 +89,8 @@ def add_friend_preference_objectives(ctx: ModelContext) -> list[ObjectiveTerm]:
 
     pair_weights: dict[tuple[str, str], int] = defaultdict(int)
     for youth in ctx.youth_list:
-        choices = (youth.first_choice, youth.second_choice, youth.third_choice)
-        for friend, weight in zip(choices, (4, 2, 1)):
+        for choice, weight in FRIEND_CHOICE_WEIGHTS.items():
+            friend = getattr(youth, choice)
             if friend is None:
                 continue
             if friend in ctx.youth_dict:
@@ -142,8 +140,8 @@ def add_gender_diversity_objectives(ctx: ModelContext) -> list[ObjectiveTerm]:
     objective_terms: list[ObjectiveTerm] = []
     for center in ctx.centers:
         for crew in center.crews:
-            females = _crew_attribute_sum(ctx.person_crew, ctx.regular_youth, center.name, crew.name, 'gender', 'F')
-            males = _crew_attribute_sum(ctx.person_crew, ctx.regular_youth, center.name, crew.name, 'gender', 'M')
+            females = _crew_attribute_sum(ctx.person_crew, ctx.youth_list, center.name, crew.name, 'gender', 'F')
+            males = _crew_attribute_sum(ctx.person_crew, ctx.youth_list, center.name, crew.name, 'gender', 'M')
             if _is_zero(females) or _is_zero(males):
                 continue
             balance = ctx.model.NewIntVar(0, ctx.cfg.max_crew_size, f'gender_balance_{center.name}_{crew.name}')
@@ -163,7 +161,7 @@ def add_year_diversity_objectives(ctx: ModelContext) -> list[ObjectiveTerm]:
         for crew in center.crews:
             year_booleans: list[cp_model.IntVar] = []
             for year in YEARS:
-                year_count = _crew_attribute_sum(ctx.person_crew, ctx.regular_youth, center.name, crew.name, 'year', year)
+                year_count = _crew_attribute_sum(ctx.person_crew, ctx.youth_list, center.name, crew.name, 'year', year)
                 if _is_zero(year_count):
                     continue
                 has_year = ctx.model.NewBoolVar(f'has_{year}_{center.name}_{crew.name}')
@@ -185,8 +183,8 @@ def add_history_diversity_objectives(ctx: ModelContext) -> list[ObjectiveTerm]:
     objective_terms: list[ObjectiveTerm] = []
     for center in ctx.centers:
         for crew in center.crews:
-            vets = _crew_attribute_sum(ctx.person_crew, ctx.regular_youth, center.name, crew.name, 'history', 'V')
-            new = _crew_attribute_sum(ctx.person_crew, ctx.regular_youth, center.name, crew.name, 'history', 'N')
+            vets = _crew_attribute_sum(ctx.person_crew, ctx.youth_list, center.name, crew.name, 'history', 'V')
+            new = _crew_attribute_sum(ctx.person_crew, ctx.youth_list, center.name, crew.name, 'history', 'N')
             if _is_zero(vets) or _is_zero(new):
                 continue
             balance = ctx.model.NewIntVar(0, ctx.cfg.max_crew_size, f'history_balance_{center.name}_{crew.name}')
@@ -203,8 +201,8 @@ def _center_bucket_sum(
     value: str,
     center_name: str,
 ) -> cp_model.LinearExpr | int:
-    """Count regular youth at ``center_name`` with ``attribute == value``."""
-    terms: list[cp_model.LinearExpr | int] = [ctx.at_center[(y.name, center_name)] for y in ctx.regular_youth if getattr(y, attribute) == value]
+    """Count youth at ``center_name`` with ``attribute == value``."""
+    terms: list[cp_model.LinearExpr | int] = [ctx.at_center[(y.name, center_name)] for y in ctx.youth_list if getattr(y, attribute) == value]
     if not terms:
         return 0
     if len(terms) == 1:
@@ -233,7 +231,7 @@ def _add_center_proportional_balance_terms(
     center_crew_counts: list[int] = [len(c.crews) for c in centers]
 
     for v in values:
-        total_bucket = sum(1 for y in ctx.regular_youth if getattr(y, attribute) == v)
+        total_bucket = sum(1 for y in ctx.youth_list if getattr(y, attribute) == v)
         if total_bucket == 0:
             continue
 

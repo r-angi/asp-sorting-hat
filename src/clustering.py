@@ -11,17 +11,12 @@ import numpy as np
 import polars as pl
 from community import community_louvain  # type: ignore
 
-from src.analysis import (
-    PersonCrew,
-    SolverLike,
-    build_name_to_center,
-    calculate_youth_buddy_weights_by_name,
-    is_person_at_center,
-)
+from src.analysis import calculate_buddy_weights_by_name
+from src.assignments import Assignments
 from src.models import Center, Youth
+from src.schema import FRIEND_CHOICE_WEIGHTS
 
 __all__ = (
-    'is_person_at_center',
     'analyze_clusters',
     'detect_friend_clusters',
     'merge_friend_clusters_into_assignments_csv',
@@ -105,8 +100,8 @@ def detect_friend_clusters(youth_list: list[Youth]) -> dict[str, int]:
 
     for youth in youth_list:
         G.add_node(youth.name)
-        weights = {youth.first_choice: 4, youth.second_choice: 2, youth.third_choice: 1}
-        for friend, weight in weights.items():
+        for choice, weight in FRIEND_CHOICE_WEIGHTS.items():
+            friend = getattr(youth, choice)
             if friend and friend in roster:
                 G.add_edge(youth.name, friend, weight=weight)
 
@@ -201,9 +196,7 @@ def merge_friend_clusters_into_assignments_csv(
 
 def calculate_cluster_cohesion(
     clusters: dict[str, int],
-    solver: SolverLike,
-    person_crew: PersonCrew,
-    centers: list[Center],
+    youth_centers: dict[str, str],
 ) -> dict[str, dict[str, Any]]:
     """Analyze how well clusters were kept together in center assignments.
 
@@ -220,10 +213,8 @@ def calculate_cluster_cohesion(
     for cluster_id, members in cluster_members.items():
         center_counts: dict[str, int] = defaultdict(int)
         for name in members:
-            for center in centers:
-                if is_person_at_center(solver, person_crew, name, center):
-                    center_counts[center.name] += 1
-                    break
+            if name in youth_centers:
+                center_counts[youth_centers[name]] += 1
 
         max_in_center = max(center_counts.values()) if center_counts else 0
         results[f'cluster_{cluster_id}'] = {
@@ -242,12 +233,8 @@ def _build_friend_graph(youth_list: list[Youth]) -> nx.DiGraph:
 
     for youth in youth_list:
         G.add_node(youth.name)
-        choices = [
-            (youth.first_choice, 4),
-            (youth.second_choice, 2),
-            (youth.third_choice, 1),
-        ]
-        for friend, weight in choices:
+        for choice, weight in FRIEND_CHOICE_WEIGHTS.items():
+            friend = getattr(youth, choice)
             if friend and friend in roster:
                 G.add_edge(youth.name, friend, weight=weight)
 
@@ -258,8 +245,7 @@ def visualize_cluster_distribution(
     clusters: dict[str, int],
     cohesion_data: dict[str, dict[str, Any]],
     centers: list[Center],
-    solver: SolverLike,
-    person_crew: PersonCrew,
+    youth_centers: dict[str, str],
     youth_list: list[Youth],
     output_path: str = 'cluster_analysis.png',
 ) -> None:
@@ -284,13 +270,7 @@ def visualize_cluster_distribution(
     center_colors = _center_palette_rgba(len(center_names))
     center_color_map = {name: center_colors[i] for i, name in enumerate(center_names)}
 
-    # Build mapping of name -> center assignment
-    name_to_center = {}
-    for youth in youth_list:
-        for center in centers:
-            if is_person_at_center(solver, person_crew, youth.name, center):
-                name_to_center[youth.name] = center.name
-                break
+    name_to_center = {y.name: youth_centers[y.name] for y in youth_list if y.name in youth_centers}
 
     # Build cluster members dict for layout calculations
     cluster_members: dict[int, list[str]] = defaultdict(list)
@@ -684,8 +664,7 @@ def render_cluster_roster_table(
     clusters: dict[str, int],
     cohesion_data: dict[str, dict[str, Any]],
     centers: list[Center],
-    solver: SolverLike,
-    person_crew: PersonCrew,
+    name_to_center: dict[str, str],
     youth_list: list[Youth],
     output_path: str = 'cluster_roster.png',
     *,
@@ -704,7 +683,6 @@ def render_cluster_roster_table(
     center_names = [c.name for c in centers]
     center_colors_arr = _center_palette_rgba(len(center_names))
     center_color_map = {name: center_colors_arr[i] for i, name in enumerate(center_names)}
-    name_to_center_full = build_name_to_center(solver, person_crew, centers)
 
     cluster_sizes = [(cid, data['size']) for cid, data in cohesion_data.items()]
     cluster_sizes.sort(key=lambda x: x[1], reverse=True)
@@ -956,13 +934,13 @@ def render_cluster_roster_table(
 
     for ri, youth in enumerate(ordered_rows):
         y_bottom = (n_data - 1 - ri) * row_height
-        youth_center = name_to_center_full.get(youth.name)
+        youth_center = name_to_center.get(youth.name)
 
         buddy_triples: list[tuple[str | None, str | None]] = []
         for pick in (youth.first_choice, youth.second_choice, youth.third_choice):
             trimmed = pick.strip() if pick else ''
             buddy_triples.append(
-                ((trimmed, name_to_center_full.get(trimmed)) if trimmed else (None, None)),
+                ((trimmed, name_to_center.get(trimmed)) if trimmed else (None, None)),
             )
 
         parents: list[tuple[str, str | None]] = []
@@ -970,12 +948,12 @@ def render_cluster_roster_table(
             piece = n.strip()
             if not piece:
                 continue
-            p_center = name_to_center_full.get(piece)
+            p_center = name_to_center.get(piece)
             if p_center is None:
                 p_center = youth_center
             parents.append((piece, p_center))
         sibling_entries: list[tuple[str, str | None]] = [
-            (piece, name_to_center_full.get(piece))
+            (piece, name_to_center.get(piece))
             for n in youth.siblings_list
             if (piece := n.strip())
         ]
@@ -1148,8 +1126,7 @@ def render_cluster_roster_table(
 
 def analyze_clusters(
     youth_list: list[Youth],
-    solver: SolverLike,
-    person_crew: PersonCrew,
+    assignments: Assignments,
     centers: list[Center],
     year: int | None = None,
     output_dir: str = '.',
@@ -1168,7 +1145,8 @@ def analyze_clusters(
     print('=' * 50)
 
     clusters = detect_friend_clusters(youth_list)
-    cohesion = calculate_cluster_cohesion(clusters, solver, person_crew, centers)
+    youth_centers = assignments.youth_centers
+    cohesion = calculate_cluster_cohesion(clusters, youth_centers)
 
     if not cohesion:
         print('No friend clusters detected (empty youth list).')
@@ -1176,17 +1154,16 @@ def analyze_clusters(
 
     buddy_weights: dict[str, float] | None = None
     if centers:
-        buddy_weights = calculate_youth_buddy_weights_by_name(solver, person_crew, youth_list, centers)
+        buddy_weights = calculate_buddy_weights_by_name(youth_list, youth_centers)
         analysis_name = f'cluster_analysis_{year}.png' if year else 'cluster_analysis.png'
         roster_name = f'cluster_roster_{year}.png' if year else 'cluster_roster.png'
         out_base = Path(output_dir)
-        visualize_cluster_distribution(clusters, cohesion, centers, solver, person_crew, youth_list, str(out_base / analysis_name))
+        visualize_cluster_distribution(clusters, cohesion, centers, youth_centers, youth_list, str(out_base / analysis_name))
         render_cluster_roster_table(
             clusters,
             cohesion,
             centers,
-            solver,
-            person_crew,
+            assignments.name_to_center,
             youth_list,
             str(out_base / roster_name),
             buddy_weights=buddy_weights,

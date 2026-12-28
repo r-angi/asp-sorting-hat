@@ -255,7 +255,7 @@ def enforce_crew_headcount(ctx: ModelContext) -> None:
 
             youth_terms = [
                 ctx.person_crew[(y.name, center.name, crew.name)]
-                for y in ctx.regular_youth
+                for y in ctx.youth_list
                 if (y.name, center.name, crew.name) in ctx.person_crew
             ]
 

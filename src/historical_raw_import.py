@@ -1,7 +1,7 @@
 """Convert vendor ``historical_crews_*_raw.csv`` exports into ``historical_crews.csv`` rows.
 
-Shapes match :func:`src.historical.assignments_final_to_historical_df` /
-:func:`src.historical.convert_crews_to_historical`: ``name``, ``crew_year``, ``is_leader``.
+Shapes match :func:`src.historical.assignments_final_to_historical_df`:
+``name``, ``crew_year``, ``is_leader``.
 """
 
 from __future__ import annotations

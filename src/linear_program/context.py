@@ -5,7 +5,6 @@ replacing the previous 6-8 parameter signatures. All lookups are precomputed
 once during construction so helpers stay allocation-free.
 """
 
-from collections.abc import Iterator
 from dataclasses import dataclass
 
 from ortools.sat.python import cp_model
@@ -30,7 +29,6 @@ class ModelContext:
     cfg: Config
     model: cp_model.CpModel
     youth_list: list[Youth]
-    regular_youth: list[Youth]
     youth_dict: dict[str, Youth]
     centers: list[Center]
     centers_by_name: dict[str, Center]
@@ -41,8 +39,3 @@ class ModelContext:
     adult_crew: AdultCrewVars
     at_center: AtCenterMap
     leader_at_center: AtCenterMap
-
-    def flex_adults(self) -> Iterator[Leader]:
-        """Iterate every solver-placed leader (CENTER_ONLY then UNASSIGNED)."""
-        yield from self.center_only_adults
-        yield from self.unassigned_adults
