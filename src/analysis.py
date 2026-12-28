@@ -1,6 +1,9 @@
 """Analysis and console reporting helpers for crew assignments."""
 
-from typing import TypedDict
+from collections import Counter, defaultdict
+from collections.abc import Mapping
+from itertools import combinations
+from typing import NamedTuple, TypedDict
 
 from ortools.sat.python import cp_model
 
@@ -45,6 +48,76 @@ def calculate_buddy_weights_by_name(youth_list: list[Youth], name_to_center: dic
     """Map each placed youth to their summed same-center buddy weight (0 to 7)."""
     matches = matched_choices_by_name(youth_list, name_to_center)
     return {name: float(sum(FRIEND_CHOICE_WEIGHTS[choice] for choice in choices)) for name, choices in matches.items()}
+
+
+def calculate_friend_point_shares(
+    youth_list: list[Youth], name_to_center: dict[str, str], cluster_labels: Mapping[str, str]
+) -> dict[str, float | None]:
+    """Map each cluster to the share of its possible buddy weight that it earned.
+
+    Only picks who also have a buddy form count. A cluster without any such pick maps to None.
+    """
+    earned_by_name = calculate_buddy_weights_by_name(youth_list, name_to_center)
+    earned: dict[str, float] = defaultdict(float)
+    possible: dict[str, float] = defaultdict(float)
+    for youth in youth_list:
+        label = cluster_labels[youth.name]
+        earned[label] += earned_by_name.get(youth.name, 0.0)
+        possible[label] += sum(
+            weight for choice, weight in FRIEND_CHOICE_WEIGHTS.items() if getattr(youth, choice) in earned_by_name
+        )
+    return {label: earned[label] / total if total else None for label, total in possible.items()}
+
+
+class SplitPair(NamedTuple):
+    """Two youth who picked each other but are at different centers."""
+
+    first: str
+    second: str
+    first_picked_as: str
+    second_picked_as: str
+
+
+def _choice_of(youth: Youth, friend: str) -> str | None:
+    return next((choice for choice in FRIEND_CHOICE_WEIGHTS if getattr(youth, choice) == friend), None)
+
+
+def find_split_mutual_pairs(youth_list: list[Youth], name_to_center: dict[str, str]) -> list[SplitPair]:
+    """Pairs who picked each other but are at different centers, strongest picks first."""
+    placed_youth = sorted((youth for youth in youth_list if youth.name in name_to_center), key=lambda y: y.name)
+    pairs = []
+    for a, b in combinations(placed_youth, 2):
+        a_picked_b_as, b_picked_a_as = _choice_of(a, b.name), _choice_of(b, a.name)
+        if a_picked_b_as and b_picked_a_as and name_to_center[a.name] != name_to_center[b.name]:
+            pairs.append(SplitPair(a.name, b.name, a_picked_b_as, b_picked_a_as))
+    return sorted(
+        pairs,
+        key=lambda p: -(FRIEND_CHOICE_WEIGHTS[p.first_picked_as] + FRIEND_CHOICE_WEIGHTS[p.second_picked_as]),
+    )
+
+
+def find_missed_first_choices(youth_list: list[Youth], name_to_center: dict[str, str]) -> list[Youth]:
+    """Youth whose first choice, a youth or a leader, is at another center. Lowest buddy weight first."""
+    weights = calculate_buddy_weights_by_name(youth_list, name_to_center)
+    missed = [
+        youth
+        for youth in youth_list
+        if youth.name in name_to_center
+        and youth.first_choice in name_to_center
+        and name_to_center[youth.first_choice] != name_to_center[youth.name]
+    ]
+    return sorted(missed, key=lambda youth: (weights[youth.name], youth.name))
+
+
+def find_alone_in_cluster(cluster_labels: Mapping[str, str], name_to_center: dict[str, str]) -> list[str]:
+    """People with nobody else from their friend cluster at their center."""
+    cluster_sizes = Counter(cluster_labels.values())
+    center_sizes = Counter((label, name_to_center.get(name)) for name, label in cluster_labels.items())
+    return sorted(
+        name
+        for name, label in cluster_labels.items()
+        if name in name_to_center and cluster_sizes[label] > 1 and center_sizes[label, name_to_center[name]] == 1
+    )
 
 
 def calculate_buddy_weight_samples(

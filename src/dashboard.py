@@ -271,7 +271,7 @@ def render_center_dashboard(
 
     When ``buddy_match_counts`` is provided and ``buddies_{year}.csv`` is found
     (same directory as the workbook, or ``./data/clean``), two extra panels
-    render first-choice same-center rates and smoothed per-youth buddy weights.
+    render first-choice same-center rates and the share of youth with each buddy score.
     """
     if not assignments_csv.is_file():
         raise FileNotFoundError(f'Assignments CSV not found: {assignments_csv}')
@@ -408,7 +408,7 @@ def _build_figure(
         _draw_first_choice_same_center_bar(
             axes['P'], summary, dict(first_pct_map), cohort_first_pct,
         )
-        _draw_buddy_weight_kde(
+        _draw_buddy_score_bars(
             ax=axes['W'],
             centers=summary.centers,
             by_center=by_center_lists,
@@ -631,27 +631,6 @@ def _draw_stacked_categories(
     )
 
 
-def _silverman_bandwidth_1d(samples: Sequence[float]) -> float:
-    arr = np.asarray(samples, dtype=float)
-    if arr.size < 2:
-        return 0.65
-    sigma = float(np.std(arr, ddof=1))
-    if sigma < 1e-6:
-        sigma = 0.45
-    n = float(arr.size)
-    return float(max(1.06 * sigma * (n ** (-1.0 / 5.0)), 0.38))
-
-
-def _gaussian_kde_pdf(grid: np.ndarray, samples: Sequence[float], bandwidth: float) -> np.ndarray:
-    arr = np.asarray(samples, dtype=float)
-    if arr.size == 0 or bandwidth <= 0:
-        return np.zeros_like(grid, dtype=float)
-    scaled = (grid[:, None] - arr[None, :]) / bandwidth
-    kernel_mean = np.exp(-0.5 * scaled ** 2).mean(axis=1)
-    coef = 1.0 / (bandwidth * np.sqrt(2.0 * np.pi))
-    return kernel_mean.astype(float) * coef
-
-
 def _draw_first_choice_same_center_bar(
     ax: Axes,
     summary: CenterSummary,
@@ -698,61 +677,32 @@ def _draw_first_choice_same_center_bar(
     ax.legend(loc='upper right', fontsize=8.5)
 
 
-def _draw_buddy_weight_kde(
+def _draw_buddy_score_bars(
     ax: Axes,
     centers: list[str],
     by_center: Mapping[str, Sequence[float]],
     overall: Sequence[float],
 ) -> None:
-    cmap = plt.get_cmap('tab10')
-    grid = np.linspace(-0.35, 7.55, 320)
+    """One small bar chart per center, and one for everyone, of the share of youth with each score."""
+    groups = {ALL_LABEL: overall, **{center: by_center.get(center, ()) for center in centers}}
+    scores = np.arange(8)
+    shares = {
+        name: np.array([sum(value == score for value in values) for score in scores]) / max(len(values), 1) * 100.0
+        for name, values in groups.items()
+    }
+    y_max = max(float(share.max()) for share in shares.values()) * 1.1 or 1.0
 
-    for i, center_name in enumerate(centers):
-        samples = list(by_center.get(center_name, ()))
-        if not samples:
-            continue
-        bw = _silverman_bandwidth_1d(samples)
-        kde = _gaussian_kde_pdf(grid, samples, bw)
-        color = cmap(i % cmap.N)
-        ax.fill_between(grid, kde, color=color, alpha=0.25, linewidth=0.0)
-        ax.plot(grid, kde, color=color, alpha=0.65, lw=1.15, label=center_name)
-
-    if overall:
-        bw_o = _silverman_bandwidth_1d(overall)
-        kde_overall = _gaussian_kde_pdf(grid, overall, bw_o)
-        ax.plot(
-            grid,
-            kde_overall,
-            color='#111111',
-            alpha=0.78,
-            lw=2.1,
-            label='Overall',
-            zorder=len(centers) + 2,
-        )
-        peak_mask = kde_overall > 1e-9
-        peak_seq: Sequence[bool] = [bool(v) for v in peak_mask.astype(bool)]
-        if any(peak_seq):
-            ax.fill_between(
-                grid,
-                kde_overall,
-                where=peak_seq,
-                color='#111111',
-                alpha=0.08,
-                linewidth=0.0,
-                zorder=len(centers) + 1,
-            )
-
-    ax.set_title(
-        'Total buddy preference weight · density (smooth, weights 4 + 2 + 1)',
-    )
-    ax.set_xlabel('Per-youth summed weight')
-    ax.set_ylabel('Density')
-    ax.set_xlim(grid[0], grid[-1])
-    ax.grid(axis='x', visible=True)
-    ax.legend(
-        loc='upper center',
-        bbox_to_anchor=(0.5, -0.12),
-        ncol=min(8, max(2, len(centers) // 4 + (2 if centers else 1))),
-        fontsize=8.5,
-    )
-
+    ax.set_title('Buddy score  ·  % of youth with each score (0 to 7)')
+    ax.axis('off')
+    n_cols = int(np.ceil(len(groups) / 2))
+    for i, (name, share) in enumerate(shares.items()):
+        row, col = divmod(i, n_cols)
+        left, bottom = col / n_cols, 0.56 - 0.56 * row
+        panel = ax.inset_axes((left, bottom, 0.86 / n_cols, 0.34))
+        fill = REFERENCE_LINE if name == ALL_LABEL else ACCENT_PRIMARY
+        panel.bar(scores, share, width=0.75, color=fill)
+        panel.set_title(f'{name} ({len(groups[name])})', fontsize=9.5, pad=4)
+        panel.set_ylim(0, y_max)
+        panel.set_xticks(scores)
+        panel.tick_params(labelsize=8)
+        panel.grid(axis='x', visible=False)
