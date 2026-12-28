@@ -29,6 +29,7 @@ from src.linear_program.constraints import (
     enforce_crew_headcount,
     enforce_driver_per_crew,
     enforce_friend_center_constraint,
+    enforce_friend_group_center_constraint,
     enforce_friend_separation_constraint,
     enforce_leader_crew_separation_constraint,
     enforce_new_requires_vet,
@@ -359,6 +360,7 @@ def create_crew_assignment_model(
     if flex_unassigned:
         assign_unassigned_adults(ctx)
 
+    enforce_friend_group_center_constraint(ctx)
     enforce_crew_headcount(ctx)
     enforce_driver_per_crew(ctx)
     enforce_new_requires_vet(ctx)

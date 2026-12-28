@@ -13,13 +13,15 @@ Rules about a pair of people are skipped when both are pre-placed, because the
 organizers already made that choice.
 """
 
-from typing import cast
+from typing import Final, cast
 
 from ortools.sat.python import cp_model
 
 from src.linear_program.context import ModelContext
 from src.linear_program.leader_aggregates import crew_attribute_total
 from src.models import Leader, PlacementMode, Youth
+
+FRIEND_GROUP_PREFIX: Final[str] = 'friend_group:'
 
 
 # ----- Youth-side hard constraints --------------------------------------------
@@ -235,6 +237,28 @@ def assign_unassigned_adults(ctx: ModelContext) -> None:
         ctx.model.Add(sum(ctx.leader_at_center[(leader.name, center.name)] for center in ctx.centers) == 1)
 
 
+def enforce_friend_group_center_constraint(ctx: ModelContext) -> None:
+    """Leaders in the same friend group land at the same center, on any crew there."""
+    groups: dict[str, list[Leader]] = {}
+    for leader in ctx.leaders_by_name.values():
+        if leader.friend_group:
+            groups.setdefault(leader.friend_group, []).append(leader)
+
+    for group_name, (first, *others) in groups.items():
+        fixed_centers = {leader.name: leader.fixed_center for leader in (first, *others) if leader.fixed_center}
+        if len(set(fixed_centers.values())) > 1:
+            raise ValueError(
+                f'Friend group {group_name!r} has leaders at different centers: {fixed_centers}. '
+                'Give them the same Center on the crews CSV or clear friend_group for some of them.'
+            )
+        for other in others:
+            for center in ctx.centers:
+                ctx.model.Add(
+                    ctx.leader_at_center[(first.name, center.name)]
+                    == ctx.leader_at_center[(other.name, center.name)]
+                ).WithName(f'{FRIEND_GROUP_PREFIX}{group_name}')
+
+
 def enforce_crew_headcount(ctx: ModelContext) -> None:
     """Combined min/max bounds on crew headcount and per-crew adult count.
 
@@ -322,7 +346,7 @@ def enforce_new_requires_vet(ctx: ModelContext) -> None:
 
 
 def break_symmetry_unassigned_adults(ctx: ModelContext) -> None:
-    """Lex-order interchangeable unassigned leaders (same role/gender/history).
+    """Lex-order interchangeable unassigned leaders (same role/gender/history/friend group).
 
     Anchors each interchangeable group by forcing the alphabetically-earlier
     name to land on a lower-or-equal flat crew index than the next one. Adults
@@ -346,11 +370,12 @@ def break_symmetry_unassigned_adults(ctx: ModelContext) -> None:
         not_interchangeable.update(youth.parent_names_list, youth.past_leaders)
         not_interchangeable.update((youth.name, youth.first_choice, youth.second_choice, youth.third_choice))
 
-    groups: dict[tuple[str, str | None, str | None], list[Leader]] = {}
+    groups: dict[tuple[str | None, ...], list[Leader]] = {}
     for leader in ctx.unassigned_adults:
         if leader.name in not_interchangeable:
             continue
-        groups.setdefault((leader.role, leader.gender, leader.history), []).append(leader)
+        key = (leader.role, leader.gender, leader.history, leader.friend_group)
+        groups.setdefault(key, []).append(leader)
 
     for leaders in groups.values():
         if len(leaders) < 2:

@@ -27,6 +27,7 @@ def test_normalize_crews_renames_and_keeps_adult_metadata() -> None:
             "Gender": ["Male", "M"],
             "New/Vet": ["V", "N"],
             "Parent": ["YES", "NO"],
+            "Friend Group": ["smith friends", "smith friends"],
         }
     )
     out = normalize_crews_dataframe(df)
@@ -40,6 +41,7 @@ def test_normalize_crews_renames_and_keeps_adult_metadata() -> None:
         "history": "V",
         "gender": "Male",
         "parent": "Yes",
+        "friend_group": "Smith Friends",
     }
     youth = out.row(1, named=True)
     assert youth["name"] == "Sam Youth"
@@ -62,6 +64,7 @@ def test_normalize_crews_defaults_missing_meta_columns() -> None:
     assert row["history"] == ""
     assert row["gender"] == ""
     assert row["parent"] == ""
+    assert row["friend_group"] == ""
 
 
 def test_normalize_from_first_last_and_adult_ya_column() -> None:

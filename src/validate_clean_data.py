@@ -16,7 +16,7 @@ import polars as pl
 from src.schema import ALLOWED_GENDER, ALLOWED_HISTORY, ALLOWED_ROLES, ALLOWED_YEAR
 
 CREWS_REQUIRED_COLUMNS: Final[tuple[str, ...]] = ('name', 'Center', 'Crew', 'role')
-CREWS_OPTIONAL_COLUMNS: Final[tuple[str, ...]] = ('history', 'gender', 'parent')
+CREWS_OPTIONAL_COLUMNS: Final[tuple[str, ...]] = ('history', 'gender', 'parent', 'friend_group')
 # Tolerant gender vocabulary for crews CSV (long forms still appear in some exports).
 CREW_GENDER_LONG_TO_SHORT: Final[dict[str, str]] = {
     'M': 'M',
@@ -346,7 +346,7 @@ def validate_clean_data(
     if report.errors:
         return report
 
-    crews_raw = pl.read_csv(crews_path)
+    crews_raw = pl.read_csv(crews_path, infer_schema=False)
     buddies_raw = pl.read_csv(buddies_path)
 
     if 'history' in crews_raw.columns and 'new/vet' in crews_raw.columns:

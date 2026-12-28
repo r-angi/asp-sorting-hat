@@ -40,6 +40,7 @@ class Adult(BaseModel):
     placement: PlacementMode = PlacementMode.FIXED
     fixed_center: str | None = None
     fixed_crew: str | None = None
+    friend_group: str | None = None
     gender: Literal["M", "F"] | None = None
     history: Literal["V", "N"] | None = None
 
@@ -62,6 +63,7 @@ class YoungAdult(BaseModel):
     placement: PlacementMode = PlacementMode.FIXED
     fixed_center: str | None = None
     fixed_crew: str | None = None
+    friend_group: str | None = None
     year: str | None = None
     gender: Literal["M", "F"] | None = None
     history: Literal["V", "N"] | None = None
