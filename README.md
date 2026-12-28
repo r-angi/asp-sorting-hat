@@ -49,6 +49,12 @@ The system takes youth preferences (buddy forms) and assigns each youth to a cre
    - Maximum of 2 youth per center from each supervision group
    - Multiple groups can exist (A, B, C, etc.), each with independent limits
 
+6. **Adult Friend Groups**
+   - Leaders with the same `friend_group` label are assigned to the same center. They can be on any crew there
+   - The solver picks the center. If one member already has a Center, the whole group goes there
+   - The run stops with an error when members of one group have different Centers
+   - Leaders with a blank `friend_group` are free agents
+
 ## Optimization Objectives
 
 The system optimizes multiple objectives with configurable weights:
@@ -110,7 +116,15 @@ Raw exports often need normalization and should be validated before running the 
 
 ## Input Requirements
 
-The solver expects cleaned CSVs under `data/clean/`:
+The solver reads these CSVs from `data/clean/`. Each file has a header row, and column names are case-sensitive.
+
+| File | Required | One row per | Columns |
+|------|----------|-------------|---------|
+| `buddies_YEAR.csv` | Yes | Person with a buddy form | `name,history,gender,year,first_choice,second_choice,third_choice,siblings,parent_name,supervision_group,anti_buddy` |
+| `crews_YEAR.csv` | Yes | Adult or Young Adult leader | `name,Center,Crew,role,history,gender,parent,friend_group` |
+| `historical_crews.csv` | No | Person per past trip | `name,crew_year,is_leader` |
+
+Names must match exactly across files. Separate several names in one cell with a pipe, for example `Tom Smith|Ann Smith`. Leave a cell blank when there is no value.
 
 ### 1. Buddy Forms (`buddies_YEAR.csv`)
 
@@ -124,6 +138,8 @@ Jane Doe,N,F,So,John Smith,,,,,B,
 Bob Wilson,V,M,Sr,John Smith,Jane Doe,,,,A,
 Sarah Smith,N,F,Fr,,,,,Tom Smith,,
 Mary Jane,V,F,Jr,Jane Doe,John Smith,Bob Wilson,,,,
+Mike Brown,V,M,So,Chris Lee,,,,,,
+Chris Lee,N,M,So,Mike Brown,,,,,,
 ```
 
 **Column descriptions:**
@@ -144,17 +160,21 @@ Mary Jane,V,F,Jr,Jane Doe,John Smith,Bob Wilson,,,,
 
 ### 2. Crew Assignments (`crews_YEAR.csv`)
 
-Contains adult and Young Adult assignments to centers and crews. Optional columns `history`, `gender`, and `parent` are **recommended for Adult and Young Adult rows** so the model can apply adult diversity objectives and the “at least one Adult per crew” rule uses accurate role data. Values may be left blank; unknown values are ignored rather than guessed.
+Contains adult and Young Adult assignments to centers and crews. Optional columns `history` and `gender` are **recommended for Adult and Young Adult rows** so the model can apply adult diversity objectives and the “at least one Adult per crew” rule uses accurate role data. Values may be left blank; unknown values are ignored rather than guessed.
 
 **Example:**
 ```csv
-name,Center,Crew,role,history,gender,parent
-Glenn Smith,Fayette,F01,Adult,V,M,
-Sandy Carpenter,Fayette,F02,Adult,N,F,
-Matt Carpenter,Fayette,F01,Young Adult,N,M,
-John Doe,Fayette,,Adult,V,M,
-Jane Smith,,,Adult,N,F,
-Pete Nichols,Kanawha,K01,Adult,V,M,
+name,Center,Crew,role,history,gender,parent,friend_group
+Glenn Smith,Fayette,F01,Adult,V,M,,
+Sandy Carpenter,Fayette,F02,Adult,N,F,,
+Tom Smith,Fayette,F02,Adult,V,M,,
+Matt Carpenter,Fayette,F01,Young Adult,N,M,,
+John Doe,Fayette,,Adult,V,M,,
+Jane Smith,,,Adult,N,F,,
+Pete Nichols,Kanawha,K01,Adult,V,M,,
+Amy Lane,,,Adult,V,F,,Hikers
+Ben Ortiz,,,Adult,N,M,,Hikers
+Cara Webb,,,Adult,V,F,,Hikers
 ```
 
 **Column descriptions:**
@@ -168,6 +188,7 @@ Pete Nichols,Kanawha,K01,Adult,V,M,
 | history | No | V or N (veteran/new), for leaders |
 | gender | No | M or F (Male/Female accepted; normalized internally), for leaders |
 | parent | No | Pipe-separated parent names when relevant for an adult row |
+| friend_group | No | Any label shared by leaders who must be at the same center, e.g. `Hikers`. One group per leader. Blank means free agent |
 
 **Leader assignment modes (apply to both Adult and Young Adult rows):**
 
@@ -187,6 +208,10 @@ Pete Nichols,Kanawha,K01,Adult,V,M,
 - When a Young Adult's `gender` or `history` is blank on the crews CSV, the value from their buddy form is used
 - Rules between two people who are both pre-placed on a crew are skipped, because the CSV already made that choice
 - The run stops with an error when a leader has a Crew but no Center, is pre-placed on a crew that does not exist, or is center-only at a center with no known crews. It also stops when a pre-placed new leader is on a crew that no known vet can join
+- `main.py` prints each friend group and its size at the start. A group of size 1 often means a misspelled label
+- A friend group must fit in the open leader spots at one center, with at most 3 leaders per crew. Otherwise the run is infeasible
+- Children go to their parent's center, so a friend group of parents also brings its children there. The run is also infeasible if those children break another rule, such as the supervision group limit
+- When a run is infeasible, `main.py` names the friend groups that likely cause it. If it names none, another rule is the cause
 - All leaders (Adult and Young Adult, regardless of placement mode) count toward the 2–3 adults per crew totals
 - `main.py` only loads **`Adult` and `Young Adult`** rows from this file. Optional **`Youth`** rows are supported in validation/normalization for roster-style exports; they are not consumed by the solver entrypoint
 
@@ -318,6 +343,7 @@ With **`--cluster-analysis-only`**, cluster analysis always runs using the CSV i
 - **Flexible leader placement** — Adults and Young Adults can be fully pre-assigned, center-only, or fully unassigned; the solver fills blanks
 - **Driver / Adult minimum** — At least one `Adult` leader per crew (Young Adults never satisfy this rule)
 - **Leader metadata** — Optional `history` / `gender` on crews CSV is loaded directly onto each `Adult` / `YoungAdult` model and powers adult-side objectives and the per-crew Adult-driver minimum
+- **Adult friend groups** — Keep labeled groups of leaders at one center
 - **Supervision groups** — Cap youth per group per center
 - **Anti-buddy lists** — Keep named youth at different centers
 - **Validation & normalization** — `validate_clean_data` and `crew_csv_normalize` for repeatable data prep

@@ -14,6 +14,7 @@ integer ``N`` (``v1``, ``v2``, …).
 
 import argparse
 import re
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -43,6 +44,7 @@ from src.data_loaders import (
     get_historical_youth_leaders,
     get_youth_from_buddy_form_df,
 )
+from src.linear_program.infeasibility import find_blocking_friend_groups
 from src.linear_program.lp_model import create_crew_assignment_model
 from src.models import Center, Leader, Youth
 from src.writer import write_results_to_csv
@@ -194,6 +196,10 @@ def run_optimization(
 
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         print(f'No solution found. Status: {status_to_string(status)}')
+        if status == cp_model.INFEASIBLE:
+            blocking_groups = find_blocking_friend_groups(model, num_workers=cfg.solver_num_workers)
+            if blocking_groups:
+                print(f'Likely cause: friend groups {blocking_groups}. Split or clear at least one on the crews CSV.')
         print('Statistics:')
         print(solver.ResponseStats())
         return
@@ -324,6 +330,9 @@ def main() -> None:
         print(f'Center-only leaders (algorithm assigns crew): {len(center_only_adults)}')
     if unassigned_adults:
         print(f'Unassigned leaders (algorithm assigns center & crew): {len(unassigned_adults)}')
+    friend_group_sizes = Counter(leader.friend_group for leader in all_leaders if leader.friend_group)
+    if friend_group_sizes:
+        print(f'Adult friend groups (name: size): {dict(friend_group_sizes)}')
 
     if cluster_analysis_only:
         retro_label = args.version

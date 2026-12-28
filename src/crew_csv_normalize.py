@@ -9,7 +9,7 @@ import polars as pl
 from src.schema import ADULT_ROLES
 
 BASE_CREW_COLUMNS: Final[tuple[str, ...]] = ('name', 'Center', 'Crew', 'role')
-ADULT_DETAIL_COLUMNS: Final[tuple[str, ...]] = ('history', 'gender', 'parent')
+ADULT_DETAIL_COLUMNS: Final[tuple[str, ...]] = ('history', 'gender', 'parent', 'friend_group')
 OUTPUT_COLUMNS: Final[tuple[str, ...]] = BASE_CREW_COLUMNS + ADULT_DETAIL_COLUMNS
 
 
@@ -86,13 +86,15 @@ def _canonical_header_map(columns: list[str]) -> dict[str, str]:
             mapping[c] = 'gender'
         elif key == 'parent':
             mapping[c] = 'parent'
+        elif key in ('friend_group', 'friend group'):
+            mapping[c] = 'friend_group'
     return mapping
 
 
 def normalize_crews_dataframe(df: pl.DataFrame) -> pl.DataFrame:
     """Select core crew columns, optional adult metadata, and fix ``name`` casing.
 
-    Columns ``history``, ``gender``, and ``parent`` are retained for Adult and Young Adult
+    Columns ``history``, ``gender``, ``parent`` and ``friend_group`` are retained for Adult and Young Adult
     rows; they are cleared for Youth so downstream files keep a uniform schema.
     """
     work = _ensure_core_aliases(df)

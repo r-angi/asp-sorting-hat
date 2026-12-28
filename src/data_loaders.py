@@ -41,6 +41,12 @@ def _normalize_history(raw: object) -> str | None:
     return s if s in ALLOWED_HISTORY else None
 
 
+def _normalize_friend_group(raw: object) -> str | None:
+    if raw is None:
+        return None
+    return str(raw).strip() or None
+
+
 def _row_role(row: dict[str, object]) -> str:
     return str(row.get('role') or '').strip()
 
@@ -56,6 +62,7 @@ def _build_leader(
     name = str(row['name'])
     gender = _normalize_gender(row.get('gender'))
     history = _normalize_history(row.get('history'))
+    friend_group = _normalize_friend_group(row.get('friend_group'))
     role = _row_role(row)
 
     if role == 'Young Adult':
@@ -64,6 +71,7 @@ def _build_leader(
             placement=placement,
             fixed_center=fixed_center,
             fixed_crew=fixed_crew,
+            friend_group=friend_group,
             gender=gender,  # type: ignore[arg-type]
             history=history,  # type: ignore[arg-type]
         )
@@ -73,6 +81,7 @@ def _build_leader(
         placement=placement,
         fixed_center=fixed_center,
         fixed_crew=fixed_crew,
+        friend_group=friend_group,
         gender=gender,  # type: ignore[arg-type]
         history=history,  # type: ignore[arg-type]
     )
