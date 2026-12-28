@@ -265,7 +265,13 @@ Under that folder, `main.py` writes:
 
 - **`assignments_{YEAR}.csv`** — roster with columns: `Center`, `Crew`, `Name`, `Role`, `Gender`, `Year`, `History` (adult rows echo leader metadata when known)
 - **`center_dashboard_{YEAR}.png`** — dashboard figure (every successful solve)
-- **`cluster_analysis_{YEAR}.png`** — friend cluster visualization (every successful solve by default; pass **`--no-cluster-analysis`** on a full solve to skip)
+- **`adult_roster_{YEAR}.png`** — every leader, colored by center: friend groups first, then the free agents at each center (every successful solve)
+
+These three are also written by default. Pass **`--no-cluster-analysis`** on a full solve to skip them:
+
+- **`needs_a_look_{YEAR}.png`** — youth to check by hand: pairs who picked each other but are at different centers, youth whose first buddy is at another center, and youth with nobody else from their friend cluster
+- **`cluster_analysis_{YEAR}.png`** — one row per friend cluster, worst result first, with the number of youth at each center
+- **`cluster_roster_{YEAR}.png`** — one row per buddy form, grouped by friend cluster and colored by center
 
 **Re-analysis** (**`--cluster-analysis-only`**) reads **`data/results/<YEAR>/<version>/assignments_{YEAR}.csv`** (see [Usage](#usage)), prints friend scores, and regenerates the dashboard and cluster visuals in that folder.
 
@@ -329,11 +335,11 @@ python main.py -y 2026 --cluster-analysis-only --version v1
 
 On a **full solve**, friend cluster detection and visualization run **by default**:
 
-- Detects friend communities using the Louvain method
-- Evaluates how clusters were split across centers given the assignments
-- Writes **`cluster_analysis_{YEAR}.png`** under **`data/results/<YEAR>/vN/`** for that run
+- Detects friend communities using the Louvain method. The same buddy forms always give the same clusters
+- Marks each cluster by its friend points, the share of the possible 4 / 2 / 1 buddy points it got: **Good** (75% or more), **OK** (60% or more) or **Needs a look**
+- Writes the "needs a look", cluster and roster images listed under [Output](#output)
 
-Pass **`--no-cluster-analysis`** to skip cluster output (dashboard and printed friend scores still run). **`--analyze-clusters`** remains accepted for backward compatibility but is redundant (hidden from **`--help`**).
+Pass **`--no-cluster-analysis`** to skip cluster output (the dashboard, adult roster and printed friend scores still run). **`--analyze-clusters`** remains accepted for backward compatibility but is redundant (hidden from **`--help`**).
 
 With **`--cluster-analysis-only`**, cluster analysis always runs using the CSV in the **`--version`** folder.
 

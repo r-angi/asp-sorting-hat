@@ -47,6 +47,7 @@ from src.data_loaders import (
 from src.linear_program.infeasibility import find_blocking_friend_groups
 from src.linear_program.lp_model import create_crew_assignment_model
 from src.models import Center, Leader, Youth
+from src.roster_images import render_adult_roster
 from src.writer import write_results_to_csv
 
 CLEAN_DATA_DIR: Path = Path('./data/clean')
@@ -98,11 +99,12 @@ def _write_reports(
     run_dir: Path,
     assignments: Assignments,
     youth_list: list[Youth],
+    leaders: Sequence[Leader],
     centers: list[Center],
     *,
     include_clusters: bool,
 ) -> None:
-    """Print the summaries and render the dashboard and cluster visuals for one run folder."""
+    """Print the summaries and render every image for one run folder."""
     assignments_csv = run_dir / f'assignments_{year}.csv'
     name_to_center = assignments.name_to_center
     center_names = [center.name for center in centers]
@@ -118,6 +120,8 @@ def _write_reports(
         friend_scores=friend_scores,
         buddy_match_counts=buddy_match_counts,
     )
+
+    render_adult_roster(run_dir / f'adult_roster_{year}.png', leaders, assignments, centers)
 
     if include_clusters:
         analyze_clusters(
@@ -138,6 +142,7 @@ def _write_reports(
 def analyze_existing_assignments(
     year: int,
     youth_list: list[Youth],
+    leaders: Sequence[Leader],
     centers: list[Center],
     *,
     version_label: str,
@@ -159,7 +164,7 @@ def analyze_existing_assignments(
         print(f'Centers (synthesized from assignments workbook): {synthesized}')
 
     print(f'\nRegenerating dashboard and cluster visuals under {run_dir}')
-    _write_reports(year, run_dir, assignments, youth_list, centers, include_clusters=True)
+    _write_reports(year, run_dir, assignments, youth_list, leaders, centers, include_clusters=True)
 
 
 def _configure_solver(cfg: Config) -> cp_model.CpSolver:
@@ -213,7 +218,7 @@ def run_optimization(
     leaders = [*preassigned_leaders, *center_only_adults, *unassigned_adults]
     write_results_to_csv(assignments, youth_list, leaders, centers, run_dir / f'assignments_{year}.csv')
 
-    _write_reports(year, run_dir, assignments, youth_list, centers, include_clusters=analyze_clusters_flag)
+    _write_reports(year, run_dir, assignments, youth_list, leaders, centers, include_clusters=analyze_clusters_flag)
 
 
 def _parse_cli_run_version(version_raw: str) -> str:
@@ -336,7 +341,7 @@ def main() -> None:
     if cluster_analysis_only:
         retro_label = args.version
         assert retro_label is not None
-        analyze_existing_assignments(year, youth_list, centers, version_label=retro_label)
+        analyze_existing_assignments(year, youth_list, all_leaders, centers, version_label=retro_label)
     else:
         run_optimization(
             year,

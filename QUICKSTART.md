@@ -15,11 +15,8 @@ python main.py -y 2026
 # Specify centers with crew counts
 python main.py -y 2026 --centers Fayette:11 Kanawha:12 Nicholas:11 Leslie:11
 
-# With cluster analysis
-python main.py -y 2026 --analyze-clusters
-
-# Full featured
-python main.py -y 2026 --centers Fayette:11 Kanawha:12 --analyze-clusters
+# Skip the friend cluster images
+python main.py -y 2026 --no-cluster-analysis
 ```
 
 ## Required Files
@@ -33,7 +30,6 @@ Place these CSV files in `data/clean/`:
 ## New Features (2026)
 
 - **`--centers`** - Specify centers and crew counts (e.g., `Fayette:11`)
-- **`--analyze-clusters`** - Generate friend cluster visualization
 - **Supervision Groups** - Add `supervision_group` column (max 2 per center per group)
 - **Anti-Buddy Lists** - Add `anti_buddy` column (pipe-separated names)
 - **Adult Friend Groups** - Add `friend_group` column to the crews CSV (same label means same center)
@@ -41,8 +37,14 @@ Place these CSV files in `data/clean/`:
 
 ## Output
 
-- **Assignments:** `data/results/assignments_YEAR.csv`
-- **Cluster Viz:** `data/results/cluster_analysis.png` (with `--analyze-clusters`)
+Each run writes a new folder, `data/results/YEAR/v1`, `v2` and so on:
+
+- **`assignments_YEAR.csv`** - Everyone's center and crew
+- **`needs_a_look_YEAR.png`** - Youth to check by hand
+- **`cluster_analysis_YEAR.png`** - How each friend cluster did
+- **`cluster_roster_YEAR.png`** - Every youth and their buddies, colored by center
+- **`adult_roster_YEAR.png`** - Every leader, colored by center
+- **`center_dashboard_YEAR.png`** - Totals and balance by center
 
 ## Troubleshooting
 
