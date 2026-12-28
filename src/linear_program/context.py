@@ -1,9 +1,8 @@
 """Bundle of every input/derivation needed to build the CP-SAT model.
 
 A single ``ModelContext`` flows through every constraint and objective helper,
-replacing the previous 6-8 parameter signatures. All caches (``at_center``,
-``leaders_by_name``, ``centers_by_name``, ``regular_youth``, ``youth_dict``)
-are precomputed once during construction so helpers stay allocation-free.
+replacing the previous 6-8 parameter signatures. All lookups are precomputed
+once during construction so helpers stay allocation-free.
 """
 
 from collections.abc import Iterator
@@ -16,7 +15,7 @@ from src.models import Center, Leader, Youth
 
 PersonCrewVars = dict[tuple[str, str, str], cp_model.IntVar]
 AdultCrewVars = dict[tuple[str, str, str], cp_model.IntVar]
-AtCenterMap = dict[tuple[str, str], cp_model.LinearExpr | int]
+AtCenterMap = dict[tuple[str, str], cp_model.IntVar | int]
 EligibilityMap = dict[str, list[tuple[str, str]]]
 
 
@@ -25,7 +24,7 @@ class ModelContext:
     """All state needed by constraint and objective helpers.
 
     Construct once at the top of ``create_crew_assignment_model`` after the
-    sparse Booleans and ``at_center`` cache are built; pass to every helper.
+    sparse Booleans and center-presence maps are built; pass to every helper.
     """
 
     cfg: Config
@@ -41,7 +40,7 @@ class ModelContext:
     person_crew: PersonCrewVars
     adult_crew: AdultCrewVars
     at_center: AtCenterMap
-    eligibility: EligibilityMap
+    leader_at_center: AtCenterMap
 
     def flex_adults(self) -> Iterator[Leader]:
         """Iterate every solver-placed leader (CENTER_ONLY then UNASSIGNED)."""

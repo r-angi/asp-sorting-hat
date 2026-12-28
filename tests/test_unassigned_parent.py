@@ -3,7 +3,7 @@
 Covers the bug where ``_compute_eligibility`` raised ``Parent '…' not found in
 any center`` for parents with empty ``Center`` and ``Crew``. The solver now ties
 the youth's center to the parent's solver-chosen center while the existing
-``enforce_parent_crew_separation_constraint`` keeps them on different crews.
+``enforce_leader_crew_separation_constraint`` keeps them on different crews.
 """
 
 from typing import Any

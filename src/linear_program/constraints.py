@@ -5,21 +5,15 @@ Every helper takes a single ``ModelContext`` and posts hard constraints on
 recompute the per-crew sum), the sparse ``person_crew`` / ``adult_crew``
 dicts, and the typed ``Adult`` / ``Leader`` lists.
 
-Hard constraints already encoded by sparse variable construction (parent
-center, a pre-placed parent's own crew, past leaders) intentionally have no
-helper here — ``lp_model._compute_eligibility`` is the single source of truth.
-
-The exception is :func:`enforce_parent_crew_separation_constraint`, which
-covers parents whose crew is still a solver decision: the "youth not in
-parent's crew" rule must be a runtime constraint pairing ``person_crew``
-with ``adult_crew``.
+Rules about pre-placed leaders (parent center, parent crew, past leaders) are
+encoded by sparse variable construction in ``lp_model._compute_eligibility``.
+The helpers here cover the same rules for leaders the solver still has to place.
 """
 
 from typing import cast
 
 from ortools.sat.python import cp_model
 
-from src.linear_program.adult_placement import adult_presence_at_center
 from src.linear_program.context import ModelContext
 from src.linear_program.leader_aggregates import crew_attribute_total
 from src.models import Leader, PlacementMode, Youth
@@ -29,14 +23,12 @@ from src.models import Leader, PlacementMode, Youth
 
 
 def add_one_crew_per_youth(ctx: ModelContext) -> None:
-    """Each youth lands on exactly one of their eligible (center, crew) cells.
+    """Each youth is at exactly one center, and so on exactly one of its crews.
 
-    An empty eligibility list yields ``sum([]) == 1`` (infeasible) — by design,
-    so the solver reports a clear conflict instead of silently placing nobody.
+    A youth with no eligible crew makes the model infeasible by design.
     """
-    for y in ctx.youth_list:
-        terms = [ctx.person_crew[(y.name, c, k)] for c, k in ctx.eligibility[y.name]]
-        ctx.model.Add(sum(terms) == 1)
+    for youth in ctx.youth_list:
+        ctx.model.Add(sum(ctx.at_center[(youth.name, center.name)] for center in ctx.centers) == 1)
 
 
 def enforce_sibling_center_constraint(ctx: ModelContext) -> None:
@@ -82,33 +74,32 @@ def enforce_sibling_crew_separation_constraint(ctx: ModelContext) -> None:
                     ctx.model.Add(a + b <= 1)
 
 
-def enforce_parent_crew_separation_constraint(ctx: ModelContext) -> None:
-    """Youth cannot share a crew with a parent whose crew is solver-assigned.
+def _forbid_shared_crew(ctx: ModelContext, youth_name: str, leader: Leader) -> None:
+    """Keep a youth off every crew the leader is on, whether fixed or solver-placed."""
+    for center in ctx.centers:
+        for crew in center.crews:
+            key = (center.name, crew.name)
+            youth_var = ctx.person_crew.get((youth_name, *key))
+            if youth_var is None:
+                continue
+            if leader.name in crew.adult_names:
+                ctx.model.Add(youth_var == 0)
+                continue
+            leader_var = ctx.adult_crew.get((leader.name, *key))
+            if leader_var is not None:
+                ctx.model.Add(youth_var + leader_var <= 1)
 
-    For a parent already placed in a specific crew, the parent's exact
-    ``(center, crew)`` is pruned from the youth's eligibility upstream (no
-    ``person_crew`` Boolean exists for that cell). This helper handles the
-    remaining parents — those with only a center on the crews CSV (or no
-    placement at all) — by pairing
-    ``person_crew[(youth, c, k)] + adult_crew[(parent, c, k)] <= 1`` over
-    every (center, crew) the parent could land on.
+
+def enforce_leader_crew_separation_constraint(ctx: ModelContext) -> None:
+    """Youth cannot share a crew with a parent or past leader whose crew is solver-assigned.
+
+    Crews with a pre-placed parent or past leader are already pruned from eligibility.
     """
     for youth in ctx.youth_list:
-        for parent_name in youth.parent_names_list:
-            leader = ctx.leaders_by_name.get(parent_name)
-            if leader is None or leader.placement == PlacementMode.FIXED:
-                continue
-
-            fixed_center = leader.fixed_center
-            for center in ctx.centers:
-                if fixed_center is not None and fixed_center != center.name:
-                    continue
-                for crew in center.crews:
-                    picker = ctx.person_crew.get((youth.name, center.name, crew.name))
-                    parent_var = ctx.adult_crew.get((parent_name, center.name, crew.name))
-                    if picker is None or parent_var is None:
-                        continue
-                    ctx.model.Add(picker + parent_var <= 1)
+        for leader_name in [*youth.parent_names_list, *youth.past_leaders]:
+            leader = ctx.leaders_by_name.get(leader_name)
+            if leader is not None:
+                _forbid_shared_crew(ctx, youth.name, leader)
 
 
 def enforce_parent_center_constraint(ctx: ModelContext) -> None:
@@ -126,21 +117,18 @@ def enforce_parent_center_constraint(ctx: ModelContext) -> None:
             if leader is None or leader.placement != PlacementMode.UNASSIGNED:
                 continue
             for center in ctx.centers:
-                presence = adult_presence_at_center(leader, center, ctx.adult_crew)
-                if presence is None:
-                    continue
-                ctx.model.Add(ctx.at_center[(youth.name, center.name)] == presence)
+                ctx.model.Add(
+                    ctx.at_center[(youth.name, center.name)]
+                    == ctx.leader_at_center[(parent_name, center.name)]
+                )
 
 
 def enforce_friend_separation_constraint(ctx: ModelContext) -> None:
     """Buddy picks may not share a crew with the picker.
 
-    Applied uniformly to youth-youth and youth-adult pairs. For an adult buddy:
-    pre-assigned (FIXED) → forbid the picker from that exact crew; flexible →
-    pair the picker's BoolVar with the adult's adult_crew BoolVar.
+    Applies to youth picks and leader picks alike.
     """
     processed_youth_pairs: set[tuple[str, str]] = set()
-    processed_youth_adult: set[tuple[str, str]] = set()
 
     for youth in ctx.youth_list:
         choices: list[str] = [
@@ -160,27 +148,7 @@ def enforce_friend_separation_constraint(ctx: ModelContext) -> None:
                             continue
                         ctx.model.Add(a + b <= 1)
             elif friend in ctx.leaders_by_name:
-                key = (youth.name, friend)
-                if key in processed_youth_adult:
-                    continue
-                processed_youth_adult.add(key)
-
-                leader = ctx.leaders_by_name[friend]
-                fixed_center = leader.fixed_center
-                for center in ctx.centers:
-                    if fixed_center is not None and fixed_center != center.name:
-                        continue
-                    for crew in center.crews:
-                        picker = ctx.person_crew.get((youth.name, center.name, crew.name))
-                        if picker is None:
-                            continue
-                        if leader.placement == PlacementMode.FIXED:
-                            if friend in crew.adult_names:
-                                ctx.model.Add(picker == 0)
-                            continue
-                        adult_var = ctx.adult_crew.get((friend, center.name, crew.name))
-                        if adult_var is not None:
-                            ctx.model.Add(picker + adult_var <= 1)
+                _forbid_shared_crew(ctx, youth.name, ctx.leaders_by_name[friend])
 
 
 def enforce_friend_center_constraint(ctx: ModelContext) -> None:
@@ -201,16 +169,8 @@ def enforce_friend_center_constraint(ctx: ModelContext) -> None:
         for center in ctx.centers:
             youth_at_center = ctx.at_center[(youth.name, center.name)]
 
-            friend_terms: list[cp_model.IntVar | cp_model.LinearExpr | int] = [
-                ctx.at_center[(friend, center.name)] for friend in youth_choices
-            ]
-            for adult_name in adult_choices:
-                presence = adult_presence_at_center(
-                    ctx.leaders_by_name[adult_name], center, ctx.adult_crew
-                )
-                if presence is None:
-                    continue
-                friend_terms.append(presence)
+            friend_terms = [ctx.at_center[(friend, center.name)] for friend in youth_choices]
+            friend_terms += [ctx.leader_at_center[(adult, center.name)] for adult in adult_choices]
 
             ctx.model.Add(youth_at_center <= sum(friend_terms))
 
@@ -263,14 +223,7 @@ def assign_center_only_adults(ctx: ModelContext) -> None:
 def assign_unassigned_adults(ctx: ModelContext) -> None:
     """Each unassigned leader lands on exactly one crew across all centers."""
     for leader in ctx.unassigned_adults:
-        ctx.model.Add(
-            sum(
-                ctx.adult_crew[(leader.name, center.name, crew.name)]
-                for center in ctx.centers
-                for crew in center.crews
-            )
-            == 1
-        )
+        ctx.model.Add(sum(ctx.leader_at_center[(leader.name, center.name)] for center in ctx.centers) == 1)
 
 
 def enforce_crew_headcount(ctx: ModelContext) -> None:
@@ -359,6 +312,9 @@ def break_symmetry_unassigned_adults(ctx: ModelContext) -> None:
     name to land on a lower-or-equal flat crew index than the next one. Adults
     and Young Adults form separate groups via the ``role`` key, so the rule
     never mixes them.
+
+    Leaders named by a youth (parent, buddy pick, past leader) carry their own
+    constraints, so they are not interchangeable and are left out.
     """
     if not ctx.unassigned_adults:
         return
@@ -369,8 +325,15 @@ def break_symmetry_unassigned_adults(ctx: ModelContext) -> None:
     if len(flat_crews) <= 1:
         return
 
+    named_by_youth: set[str | None] = set()
+    for youth in ctx.youth_list:
+        named_by_youth.update(youth.parent_names_list, youth.past_leaders)
+        named_by_youth.update((youth.first_choice, youth.second_choice, youth.third_choice))
+
     groups: dict[tuple[str, str | None, str | None], list[Leader]] = {}
     for leader in ctx.unassigned_adults:
+        if leader.name in named_by_youth:
+            continue
         groups.setdefault((leader.role, leader.gender, leader.history), []).append(leader)
 
     for leaders in groups.values():
