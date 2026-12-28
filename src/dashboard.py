@@ -299,14 +299,14 @@ def render_center_dashboard(
     if buddy_match_counts is not None and buddies_path is not None:
         roster = get_youth_from_buddy_form_df(pl.read_csv(buddies_path))
         roster_names = [youth.name for youth in roster]
-        placed_youth = assignments_df.filter(
-            (pl.col('Role') == 'Youth') & pl.col('Name').is_in(roster_names)
+        placed_with_form = assignments_df.filter(
+            (pl.col('Role') != 'Adult') & pl.col('Name').is_in(roster_names)
         ).drop_nulls(['Center', 'Crew'])
-        youth_centers = dict(placed_youth.select('Name', 'Center').iter_rows())
+        name_to_center = dict(placed_with_form.select('Name', 'Center').iter_rows())
         first_pct, cohort_first = calculate_first_choice_same_center_pct_by_center(
-            roster, youth_centers, summary.centers,
+            roster, name_to_center, summary.centers,
         )
-        by_center_scores, overall_scores = calculate_buddy_weight_samples(roster, youth_centers, summary.centers)
+        by_center_scores, overall_scores = calculate_buddy_weight_samples(roster, name_to_center, summary.centers)
         buddy_extras = (first_pct, cohort_first, by_center_scores, overall_scores)
 
     with apply_dashboard_style():

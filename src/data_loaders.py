@@ -155,9 +155,16 @@ def get_centers_from_adults_df(
           ``placement=UNASSIGNED``; the solver picks both center and crew.
 
     Raises:
-        ValueError: If df centers are not a subset of configured centers.
+        ValueError: If a leader's Center or Crew is missing or not configured.
     """
     adult_crews = _normalize_placement_columns(adult_crews)
+    crew_without_center = adult_crews.filter(
+        (pl.col('Center').is_null() | (pl.col('Center') == '')) & pl.col('Crew').is_not_null() & (pl.col('Crew') != '')
+    )
+    if len(crew_without_center) > 0:
+        names = crew_without_center['name'].to_list()
+        raise ValueError(f'Leaders have a Crew but no Center on the crews CSV: {names}. Fill in Center or clear Crew.')
+
     center_only_df = adult_crews.filter(
         pl.col('Center').is_not_null() & (pl.col('Center') != '') & (pl.col('Crew').is_null() | (pl.col('Crew') == ''))
     )
@@ -203,11 +210,35 @@ def get_centers_from_adults_df(
         )
         centers.append(Center(name=cfg.name, crews=crews))
 
+    known_crews = {(center.name, crew.name) for center in centers for crew in center.crews}
+    unplaced = [
+        f'{leader.name} ({center_name}/{crew_name})'
+        for (center_name, crew_name), leaders in leader_index.items()
+        if (center_name, crew_name) not in known_crews
+        for leader in leaders
+    ]
+    if unplaced:
+        raise ValueError(
+            f'Leaders are pre-placed on crews that do not exist: {unplaced}. '
+            'Raise the crew count in --centers or fix Crew on the crews CSV.'
+        )
+
     return centers, center_only_list, unassigned_list
 
 
 def get_youth_from_buddy_form_df(youth: pl.DataFrame) -> list[Youth]:
     return [Youth(**row) for row in youth.iter_rows(named=True)]
+
+
+def fill_young_adults_from_buddy_forms(leaders: Iterable[Leader], youth_list: list[Youth]) -> None:
+    """Fill a Young Adult's missing gender and history from their buddy form, in place."""
+    forms = {youth.name: youth for youth in youth_list}
+    for leader in leaders:
+        form = forms.get(leader.name)
+        if leader.role != 'Young Adult' or form is None:
+            continue
+        leader.gender = leader.gender or form.gender
+        leader.history = leader.history or form.history
 
 
 def get_historical_youth_leaders(all_historical_crews: pl.DataFrame) -> dict[str, list[str]]:

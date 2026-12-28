@@ -57,14 +57,14 @@ def test_calculate_friend_match_buckets_counts_same_center_friend_picks() -> Non
         Youth(name='Dan',  year='Sr', gender='M', history='N',
               first_choice=None,   second_choice=None,   third_choice=None),
     ]
-    youth_centers = {
+    name_to_center = {
         'Anna': 'Fayette',
         'Bob': 'Fayette',
         'Cara': 'Fayette',
         'Dan': 'Fayette',
     }
 
-    buckets = calculate_friend_match_buckets(youth_list, youth_centers, ['Fayette'])
+    buckets = calculate_friend_match_buckets(youth_list, name_to_center, ['Fayette'])
 
     assert buckets == {'Fayette': {0: 1, 1: 2, 2: 0, 3: 1}}
 
@@ -77,12 +77,12 @@ def test_calculate_friend_match_buckets_ignores_cross_center_picks() -> None:
         Youth(name='Bob',  year='So', gender='M', history='V',
               first_choice='Anna', second_choice=None, third_choice=None),
     ]
-    youth_centers = {
+    name_to_center = {
         'Anna': 'A',
         'Bob': 'B',
     }
 
-    buckets = calculate_friend_match_buckets(youth_list, youth_centers, ['A', 'B'])
+    buckets = calculate_friend_match_buckets(youth_list, name_to_center, ['A', 'B'])
 
     assert buckets == {
         'A': {0: 1, 1: 0, 2: 0, 3: 0},
@@ -101,13 +101,13 @@ def test_first_choice_same_center_pct_by_center_matches_bucket_fixture() -> None
         Youth(name='Dan',  year='Sr', gender='M', history='N',
               first_choice=None,   second_choice=None,   third_choice=None),
     ]
-    youth_centers = {
+    name_to_center = {
         'Anna': 'Fayette',
         'Bob': 'Fayette',
         'Cara': 'Fayette',
         'Dan': 'Fayette',
     }
-    pct, cohort = calculate_first_choice_same_center_pct_by_center(youth_list, youth_centers, ['Fayette'])
+    pct, cohort = calculate_first_choice_same_center_pct_by_center(youth_list, name_to_center, ['Fayette'])
     assert pct == {'Fayette': 75.0}
     assert cohort == 75.0
 
@@ -119,11 +119,11 @@ def test_total_buddy_weight_samples_match_expected_weights() -> None:
         Youth(name='Bob',  year='So', gender='M', history='V',
               first_choice='Anna', second_choice=None, third_choice=None),
     ]
-    youth_centers = {
+    name_to_center = {
         'Anna': 'Fayette',
         'Bob': 'Fayette',
     }
-    per_center, overall = calculate_buddy_weight_samples(youth_list, youth_centers, ['Fayette'])
+    per_center, overall = calculate_buddy_weight_samples(youth_list, name_to_center, ['Fayette'])
     assert sorted(overall) == sorted([4.0, 4.0])
     assert sorted(per_center['Fayette']) == sorted([4.0, 4.0])
 
@@ -139,13 +139,13 @@ def test_calculate_buddy_weights_by_name_is_per_person_flat_dict() -> None:
         Youth(name='Dan',  year='Sr', gender='M', history='N',
               first_choice=None,   second_choice=None, third_choice=None),
     ]
-    youth_centers = {
+    name_to_center = {
         'Anna': 'Fayette',
         'Bob': 'Fayette',
         'Cara': 'Fayette',
         'Dan': 'Fayette',
     }
-    weights = calculate_buddy_weights_by_name(youth_list, youth_centers)
+    weights = calculate_buddy_weights_by_name(youth_list, name_to_center)
     assert weights['Anna'] == 7.0
     assert weights['Bob'] == 4.0
     assert weights['Cara'] == 4.0

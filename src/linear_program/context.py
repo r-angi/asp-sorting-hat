@@ -24,11 +24,17 @@ class ModelContext:
 
     Construct once at the top of ``create_crew_assignment_model`` after the
     sparse Booleans and center-presence maps are built; pass to every helper.
+
+    ``youth_list`` holds everyone with a buddy form. ``regular_youth`` leaves out
+    the Young Adults among them, who fill a leader spot on their crew.
+    ``pre_placed`` names the Young Adults whose crew is fixed on the crews CSV.
     """
 
     cfg: Config
     model: cp_model.CpModel
     youth_list: list[Youth]
+    regular_youth: list[Youth]
+    pre_placed: set[str]
     youth_dict: dict[str, Youth]
     centers: list[Center]
     centers_by_name: dict[str, Center]

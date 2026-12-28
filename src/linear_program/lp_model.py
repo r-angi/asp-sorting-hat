@@ -95,6 +95,8 @@ def _compute_eligibility(
     youth_list: list[Youth],
     centers: list[Center],
     leader_feasible_centers: dict[str, set[str]],
+    young_adults: set[str],
+    pre_placed: set[str],
 ) -> EligibilityMap:
     """Return ``{youth_name: [(center, crew), ...]}`` of legal placements per youth.
 
@@ -111,6 +113,8 @@ def _compute_eligibility(
     - **Siblings**: each youth's eligible centers are intersected (transitively)
       with every sibling's, so the sibling-center constraint never has to compare
       across centers neither youth could reach.
+    - **Young Adults**: limited to their placement on the crews CSV. A pre-placed
+      one keeps exactly that crew.
 
     An empty list is allowed (the solver then reports infeasibility via the
     ``add_one_crew_per_youth`` constraint).
@@ -120,6 +124,11 @@ def _compute_eligibility(
 
     allowed_centers: dict[str, set[str]] = {}
     for y in youth_list:
+        own_centers = leader_feasible_centers[y.name] if y.name in young_adults else all_centers
+        if y.name in pre_placed:
+            allowed_centers[y.name] = own_centers
+            continue
+
         if y.parent_names_list:
             parents_feasible: list[set[str]] = []
             for parent in y.parent_names_list:
@@ -129,16 +138,16 @@ def _compute_eligibility(
                         f'Parent {parent!r} not found among any leaders for {y.name!r}'
                     )
                 parents_feasible.append(feasible)
-            allowed_centers[y.name] = set.intersection(*parents_feasible)
+            allowed_centers[y.name] = set.intersection(own_centers, *parents_feasible)
         else:
-            allowed_centers[y.name] = set(all_centers)
+            allowed_centers[y.name] = own_centers
 
     changed = True
     while changed:
         changed = False
         for y in youth_list:
             sibs = [s for s in y.siblings_list if s in youth_dict]
-            if not sibs:
+            if not sibs or y.name in pre_placed:
                 continue
             shared = set(allowed_centers[y.name])
             for sib in sibs:
@@ -157,6 +166,10 @@ def _compute_eligibility(
                 continue
             for crew in center.crews:
                 names = crew.adult_names
+                if y.name in pre_placed:
+                    if y.name in names:
+                        keys.append((center.name, crew.name))
+                    continue
                 if past & names:
                     continue
                 if parents & names:
@@ -192,14 +205,22 @@ def _build_person_crew(
     model: cp_model.CpModel,
     youth_list: list[Youth],
     eligibility: EligibilityMap,
+    adult_crew: AdultCrewVars,
+    young_adults: set[str],
 ) -> PersonCrewVars:
-    """Allocate one BoolVar per eligible (youth, center, crew) triple."""
+    """Allocate one BoolVar per eligible (youth, center, crew) triple.
+
+    A Young Adult the solver places reuses their ``adult_crew`` variables, so their
+    buddy form and their leader spot always resolve to the same crew.
+    """
     person_crew: PersonCrewVars = {}
     for y in youth_list:
         for center_name, crew_name in eligibility[y.name]:
-            person_crew[(y.name, center_name, crew_name)] = model.NewBoolVar(
-                f'person_{y.name}_center_{center_name}_crew_{crew_name}'
-            )
+            key = (y.name, center_name, crew_name)
+            if y.name in young_adults and key in adult_crew:
+                person_crew[key] = adult_crew[key]
+                continue
+            person_crew[key] = model.NewBoolVar(f'person_{y.name}_center_{center_name}_crew_{crew_name}')
     return person_crew
 
 
@@ -211,6 +232,20 @@ def _build_adult_crew(
     unassigned_leaders: list[Leader],
 ) -> AdultCrewVars:
     """Allocate adult_crew BoolVars: center-only restricted to one center, others everywhere."""
+    centers_without_crews = sorted(
+        {
+            leader.fixed_center
+            for leader in center_only_leaders
+            if leader.fixed_center is not None
+            and (leader.fixed_center not in centers_by_name or not centers_by_name[leader.fixed_center].crews)
+        }
+    )
+    if centers_without_crews:
+        raise ValueError(
+            f'Leaders are assigned to centers with no known crews: {centers_without_crews}. '
+            f'Set the crew count for each, e.g. --centers {centers_without_crews[0]}:11'
+        )
+
     adult_crew: AdultCrewVars = {}
     for leader in center_only_leaders:
         assert leader.fixed_center is not None
@@ -248,12 +283,13 @@ def create_crew_assignment_model(
     Returns ``(model, person_crew, adult_crew)``. ``person_crew`` is sparse: only
     eligible ``(youth, center, crew)`` triples have a Boolean — callers should
     use ``person_crew.get(key, 0)`` (or ``key in person_crew``) when iterating
-    arbitrary triples.
+    arbitrary triples. Young Adults with a buddy form are leaders, so they are
+    found in ``adult_crew`` or ``crew.adults`` instead.
     """
     flex_center_only: list[Leader] = list(center_only_adults) if center_only_adults else []
     flex_unassigned: list[Leader] = list(unassigned_adults) if unassigned_adults else []
 
-    print(f'Youth count: {len(youth_list)}')
+    print(f'Buddy forms: {len(youth_list)}')
     print(f'Centers: {[c.name for c in centers]}')
     print(f'Total crews: {sum(len(c.crews) for c in centers)}')
     if flex_center_only:
@@ -264,19 +300,24 @@ def create_crew_assignment_model(
     model = cp_model.CpModel()
 
     centers_by_name = {c.name: c for c in centers}
-    eligibility = _compute_eligibility(
-        youth_list,
-        centers,
-        _build_leader_feasible_centers(centers, flex_center_only, flex_unassigned),
-    )
-    person_crew = _build_person_crew(model, youth_list, eligibility)
+    leaders_by_name = build_adult_buddy_placement_map(centers, flex_center_only, flex_unassigned)
+    form_names = {youth.name for youth in youth_list}
+    young_adults = {name for name, a in leaders_by_name.items() if a.role == 'Young Adult' and name in form_names}
+    pre_placed = {name for name in young_adults if leaders_by_name[name].placement == PlacementMode.FIXED}
+    # Young Adults lead alongside their past leaders, so that rule does not apply to them.
+    youth_list = [
+        youth.model_copy(update={'past_leaders': []}) if youth.name in young_adults else youth for youth in youth_list
+    ]
+
+    leader_feasible_centers = _build_leader_feasible_centers(centers, flex_center_only, flex_unassigned)
+    eligibility = _compute_eligibility(youth_list, centers, leader_feasible_centers, young_adults, pre_placed)
     adult_crew = _build_adult_crew(
         model, centers, centers_by_name, flex_center_only, flex_unassigned
     )
+    person_crew = _build_person_crew(model, youth_list, eligibility, adult_crew, young_adults)
     youth_names = [youth.name for youth in youth_list]
     at_center = _build_at_center(model, person_crew, youth_names, centers)
 
-    leaders_by_name = build_adult_buddy_placement_map(centers, flex_center_only, flex_unassigned)
     unassigned_names = [leader.name for leader in flex_unassigned]
     leader_at_center = _build_at_center(model, adult_crew, unassigned_names, centers)
     for leader in leaders_by_name.values():
@@ -289,6 +330,8 @@ def create_crew_assignment_model(
         cfg=cfg,
         model=model,
         youth_list=youth_list,
+        regular_youth=[y for y in youth_list if y.name not in young_adults],
+        pre_placed=pre_placed,
         youth_dict={y.name: y for y in youth_list},
         centers=centers,
         centers_by_name=centers_by_name,
@@ -340,7 +383,8 @@ def create_crew_assignment_model(
 
     model.Maximize(sum(objective_terms))
 
-    return model, person_crew, adult_crew
+    youth_crew = {key: var for key, var in person_crew.items() if key[0] not in young_adults}
+    return model, youth_crew, adult_crew
 
 
 __all__: tuple[str, ...] = ('create_crew_assignment_model',)

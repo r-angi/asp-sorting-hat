@@ -24,52 +24,53 @@ def _percent(count: int, total: int) -> float:
     return round(count / total * 100, 1) if total else 0.0
 
 
-def matched_choices_by_name(youth_list: list[Youth], youth_centers: dict[str, str]) -> dict[str, list[str]]:
-    """Map each placed youth to the choice fields whose pick landed at their center.
+def matched_choices_by_name(youth_list: list[Youth], name_to_center: dict[str, str]) -> dict[str, list[str]]:
+    """Map everyone placed with a buddy form to the choice fields whose pick landed at their center.
 
-    Leader picks never count because ``youth_centers`` only holds roster youth.
+    Only picks who also have a buddy form count, so picks of ``Adult`` leaders are ignored.
     """
+    centers_with_form = {youth.name: name_to_center[youth.name] for youth in youth_list if youth.name in name_to_center}
     return {
         youth.name: [
             choice
             for choice in FRIEND_CHOICE_WEIGHTS
-            if youth_centers.get(getattr(youth, choice)) == youth_centers[youth.name]
+            if centers_with_form.get(getattr(youth, choice)) == centers_with_form[youth.name]
         ]
         for youth in youth_list
-        if youth.name in youth_centers
+        if youth.name in centers_with_form
     }
 
 
-def calculate_buddy_weights_by_name(youth_list: list[Youth], youth_centers: dict[str, str]) -> dict[str, float]:
+def calculate_buddy_weights_by_name(youth_list: list[Youth], name_to_center: dict[str, str]) -> dict[str, float]:
     """Map each placed youth to their summed same-center buddy weight (0 to 7)."""
-    matches = matched_choices_by_name(youth_list, youth_centers)
+    matches = matched_choices_by_name(youth_list, name_to_center)
     return {name: float(sum(FRIEND_CHOICE_WEIGHTS[choice] for choice in choices)) for name, choices in matches.items()}
 
 
 def calculate_buddy_weight_samples(
-    youth_list: list[Youth], youth_centers: dict[str, str], center_names: list[str]
+    youth_list: list[Youth], name_to_center: dict[str, str], center_names: list[str]
 ) -> tuple[dict[str, list[float]], list[float]]:
     """Buddy weight of every placed youth, grouped by center and overall."""
-    weights = calculate_buddy_weights_by_name(youth_list, youth_centers)
+    weights = calculate_buddy_weights_by_name(youth_list, name_to_center)
     by_center: dict[str, list[float]] = {center: [] for center in center_names}
     for name, weight in weights.items():
-        by_center[youth_centers[name]].append(weight)
+        by_center[name_to_center[name]].append(weight)
     return by_center, list(weights.values())
 
 
 def calculate_friend_scores(
-    youth_list: list[Youth], youth_centers: dict[str, str], center_names: list[str]
+    youth_list: list[Youth], name_to_center: dict[str, str], center_names: list[str]
 ) -> tuple[dict[str, float], float]:
     """Mean buddy weight per placed youth at each center, and the mean over the whole roster."""
-    by_center, overall = calculate_buddy_weight_samples(youth_list, youth_centers, center_names)
+    by_center, overall = calculate_buddy_weight_samples(youth_list, name_to_center, center_names)
     scores = {center: round(sum(weights) / len(weights), 2) if weights else 0.0 for center, weights in by_center.items()}
     average = round(sum(overall) / len(youth_list), 2) if youth_list else 0.0
     return scores, average
 
 
-def calculate_friend_choice_stats(youth_list: list[Youth], youth_centers: dict[str, str]) -> dict[str, float]:
+def calculate_friend_choice_stats(youth_list: list[Youth], name_to_center: dict[str, str]) -> dict[str, float]:
     """Percent of youth whose 1st / 2nd / 3rd choice friend lands at the same center."""
-    matches = matched_choices_by_name(youth_list, youth_centers).values()
+    matches = matched_choices_by_name(youth_list, name_to_center).values()
     total = len(youth_list)
     stats = {f'{choice}_pct': _percent(sum(choice in m for m in matches), total) for choice in FRIEND_CHOICE_WEIGHTS}
     stats['multiple_friends_pct'] = _percent(sum(len(m) > 1 for m in matches), total)
@@ -77,13 +78,13 @@ def calculate_friend_choice_stats(youth_list: list[Youth], youth_centers: dict[s
 
 
 def calculate_first_choice_same_center_pct_by_center(
-    youth_list: list[Youth], youth_centers: dict[str, str], center_names: list[str]
+    youth_list: list[Youth], name_to_center: dict[str, str], center_names: list[str]
 ) -> tuple[dict[str, float], float]:
     """Percent of placed youth whose first choice shares their center, by center and overall."""
-    matches = matched_choices_by_name(youth_list, youth_centers)
+    matches = matched_choices_by_name(youth_list, name_to_center)
     matched_by_center: dict[str, list[bool]] = {center: [] for center in center_names}
     for name, choices in matches.items():
-        matched_by_center[youth_centers[name]].append('first_choice' in choices)
+        matched_by_center[name_to_center[name]].append('first_choice' in choices)
 
     pct_by_center = {center: _percent(sum(matched), len(matched)) for center, matched in matched_by_center.items()}
     matched_overall = sum('first_choice' in choices for choices in matches.values())
@@ -91,20 +92,20 @@ def calculate_first_choice_same_center_pct_by_center(
 
 
 def calculate_friend_match_buckets(
-    youth_list: list[Youth], youth_centers: dict[str, str], center_names: list[str]
+    youth_list: list[Youth], name_to_center: dict[str, str], center_names: list[str]
 ) -> dict[str, dict[int, int]]:
     """Count the youth at each center with 0, 1, 2 and 3 same-center buddy matches."""
     buckets = {center: dict.fromkeys(BUDDY_MATCH_BUCKETS, 0) for center in center_names}
-    for name, choices in matched_choices_by_name(youth_list, youth_centers).items():
-        buckets[youth_centers[name]][len(choices)] += 1
+    for name, choices in matched_choices_by_name(youth_list, name_to_center).items():
+        buckets[name_to_center[name]][len(choices)] += 1
     return buckets
 
 
 def print_crew_assignments(assignments: Assignments, youth_list: list[Youth], centers: list[Center]) -> None:
     """Print full assignment / diversity / friend-choice breakdown to stdout."""
-    youth_centers = assignments.youth_centers
+    name_to_center = assignments.name_to_center
     center_names = [center.name for center in centers]
-    friend_scores, _ = calculate_friend_scores(youth_list, youth_centers, center_names)
+    friend_scores, _ = calculate_friend_scores(youth_list, name_to_center, center_names)
 
     center_stats: dict[str, CenterSummary] = {}
 
@@ -155,7 +156,7 @@ def print_crew_assignments(assignments: Assignments, youth_list: list[Youth], ce
     print(f'Total Adults: {total_adults}')
     print(f'Total Participants: {total_youth + total_adults}')
 
-    friend_stats = calculate_friend_choice_stats(youth_list, youth_centers)
+    friend_stats = calculate_friend_choice_stats(youth_list, name_to_center)
     print('\nFriend Choice Statistics:')
     print(f'Youth with first choice friend: {friend_stats["first_choice_pct"]}%')
     print(f'Youth with second choice friend: {friend_stats["second_choice_pct"]}%')

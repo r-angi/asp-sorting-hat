@@ -57,8 +57,7 @@ The system optimizes multiple objectives with configurable weights:
    - The "at least one pick at the youth's center" rule above is hard for both buddy-roster picks and leader picks; weights below are the soft tie-breaker that decides *which* of multiple eligible centers the solver prefers when freedom remains.
    - **Youth / Young Adult on the buddy roster**: first / second / third choice in the same center earns +4 / +2 / +1 points (each multiplied by `friend_weight`).
    - **Adult / Young Adult on `crews_YEAR.csv` only** (leader name used as a buddy pick): +4 / +2 / +1 points × `adult_friend_weight`. As above, both the same-center hard rule and the different-crew separation rule apply uniformly to leader picks.
-   - Young Adult buddy-form rows still use the youth path when the pick is another roster youth; leader picks use the adult path when the pick is not on the buddy roster.
-   - Printed friend scores summarize youth-to-youth matches only (leader picks are enforced in the objective but omitted from that summary).
+   - Printed friend scores cover matches between people with buddy forms, including Young Adults. Picks of leaders without a buddy form count in the objective but not in that summary.
 
 2. **Youth Gender Diversity** (`gender_weight`, default=2)
    - Rewards crews that have a balanced male/female ratio among youth
@@ -183,7 +182,11 @@ Pete Nichols,Kanawha,K01,Adult,V,M,
    - Example: `Sam Wright,,,Young Adult`
 
 **Notes:**
-- Young Adults are treated like Adults for crew placement and may also have friend preferences on the buddy form, but only `Adult` rows satisfy the per-crew driver minimum
+- Young Adults are leaders. They fill an adult spot on a crew, but only `Adult` rows satisfy the per-crew driver minimum
+- A Young Adult can also be on the buddy form. They still get one spot, as a leader, and their picks, siblings, parents, anti-buddies and supervision group all apply to it. They do not count toward youth headcount or youth diversity, and the past-leader rule does not apply to them
+- When a Young Adult's `gender` or `history` is blank on the crews CSV, the value from their buddy form is used
+- Rules between two people who are both pre-placed on a crew are skipped, because the CSV already made that choice
+- The run stops with an error when a leader has a Crew but no Center, is pre-placed on a crew that does not exist, or is center-only at a center with no known crews. It also stops when a pre-placed new leader is on a crew that no known vet can join
 - All leaders (Adult and Young Adult, regardless of placement mode) count toward the 2–3 adults per crew totals
 - `main.py` only loads **`Adult` and `Young Adult`** rows from this file. Optional **`Youth`** rows are supported in validation/normalization for roster-style exports; they are not consumed by the solver entrypoint
 

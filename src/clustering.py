@@ -139,9 +139,7 @@ def merge_friend_clusters_into_assignments_csv(
 ) -> None:
     """Add or replace ``FriendCluster`` / ``FriendClusterId`` (+ optional ``BuddyWeight``).
 
-    Leader rows (anything other than role ``Youth``) get empty strings — friend
-    clusters apply to roster youth only (:func:`detect_friend_clusters` input
-    matches :func:`analyze_clusters`).
+    ``Adult`` rows, and Young Adults without a buddy form, get empty strings.
 
     ``BuddyWeight`` holds the summed same-center roster buddy preference weights
     (4+2+1) when ``buddy_weights_by_name`` is supplied; otherwise that column is
@@ -169,7 +167,7 @@ def merge_friend_clusters_into_assignments_csv(
         role_str = str(role).strip() if role is not None else ''
         name = row.get('Name')
         name_str = str(name).strip() if name is not None else ''
-        if role_str != 'Youth':
+        if role_str == 'Adult':
             friend_cluster.append('')
             friend_cluster_id.append('')
             if buddy_weights_col is not None:
@@ -196,7 +194,7 @@ def merge_friend_clusters_into_assignments_csv(
 
 def calculate_cluster_cohesion(
     clusters: dict[str, int],
-    youth_centers: dict[str, str],
+    name_to_center: dict[str, str],
 ) -> dict[str, dict[str, Any]]:
     """Analyze how well clusters were kept together in center assignments.
 
@@ -213,8 +211,8 @@ def calculate_cluster_cohesion(
     for cluster_id, members in cluster_members.items():
         center_counts: dict[str, int] = defaultdict(int)
         for name in members:
-            if name in youth_centers:
-                center_counts[youth_centers[name]] += 1
+            if name in name_to_center:
+                center_counts[name_to_center[name]] += 1
 
         max_in_center = max(center_counts.values()) if center_counts else 0
         results[f'cluster_{cluster_id}'] = {
@@ -245,7 +243,7 @@ def visualize_cluster_distribution(
     clusters: dict[str, int],
     cohesion_data: dict[str, dict[str, Any]],
     centers: list[Center],
-    youth_centers: dict[str, str],
+    name_to_center: dict[str, str],
     youth_list: list[Youth],
     output_path: str = 'cluster_analysis.png',
 ) -> None:
@@ -270,7 +268,7 @@ def visualize_cluster_distribution(
     center_colors = _center_palette_rgba(len(center_names))
     center_color_map = {name: center_colors[i] for i, name in enumerate(center_names)}
 
-    name_to_center = {y.name: youth_centers[y.name] for y in youth_list if y.name in youth_centers}
+    name_to_center = {y.name: name_to_center[y.name] for y in youth_list if y.name in name_to_center}
 
     # Build cluster members dict for layout calculations
     cluster_members: dict[int, list[str]] = defaultdict(list)
@@ -1145,8 +1143,8 @@ def analyze_clusters(
     print('=' * 50)
 
     clusters = detect_friend_clusters(youth_list)
-    youth_centers = assignments.youth_centers
-    cohesion = calculate_cluster_cohesion(clusters, youth_centers)
+    name_to_center = assignments.name_to_center
+    cohesion = calculate_cluster_cohesion(clusters, name_to_center)
 
     if not cohesion:
         print('No friend clusters detected (empty youth list).')
@@ -1154,16 +1152,16 @@ def analyze_clusters(
 
     buddy_weights: dict[str, float] | None = None
     if centers:
-        buddy_weights = calculate_buddy_weights_by_name(youth_list, youth_centers)
+        buddy_weights = calculate_buddy_weights_by_name(youth_list, name_to_center)
         analysis_name = f'cluster_analysis_{year}.png' if year else 'cluster_analysis.png'
         roster_name = f'cluster_roster_{year}.png' if year else 'cluster_roster.png'
         out_base = Path(output_dir)
-        visualize_cluster_distribution(clusters, cohesion, centers, youth_centers, youth_list, str(out_base / analysis_name))
+        visualize_cluster_distribution(clusters, cohesion, centers, name_to_center, youth_list, str(out_base / analysis_name))
         render_cluster_roster_table(
             clusters,
             cohesion,
             centers,
-            assignments.name_to_center,
+            name_to_center,
             youth_list,
             str(out_base / roster_name),
             buddy_weights=buddy_weights,

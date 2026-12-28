@@ -8,6 +8,9 @@ dicts, and the typed ``Adult`` / ``Leader`` lists.
 Rules about pre-placed leaders (parent center, parent crew, past leaders) are
 encoded by sparse variable construction in ``lp_model._compute_eligibility``.
 The helpers here cover the same rules for leaders the solver still has to place.
+
+Rules about a pair of people are skipped when both are pre-placed, because the
+organizers already made that choice.
 """
 
 from typing import cast
@@ -44,7 +47,7 @@ def enforce_sibling_center_constraint(ctx: ModelContext) -> None:
             if sibling not in ctx.youth_dict:
                 continue
             pair = cast(tuple[str, str], tuple(sorted([y.name, sibling])))
-            if pair in processed:
+            if pair in processed or ctx.pre_placed.issuperset(pair):
                 continue
             processed.add(pair)
             for center in ctx.centers:
@@ -62,7 +65,7 @@ def enforce_sibling_crew_separation_constraint(ctx: ModelContext) -> None:
             if sibling not in ctx.youth_dict:
                 continue
             pair = cast(tuple[str, str], tuple(sorted([y.name, sibling])))
-            if pair in processed:
+            if pair in processed or ctx.pre_placed.issuperset(pair):
                 continue
             processed.add(pair)
             for center in ctx.centers:
@@ -83,7 +86,8 @@ def _forbid_shared_crew(ctx: ModelContext, youth_name: str, leader: Leader) -> N
             if youth_var is None:
                 continue
             if leader.name in crew.adult_names:
-                ctx.model.Add(youth_var == 0)
+                if youth_name not in ctx.pre_placed:
+                    ctx.model.Add(youth_var == 0)
                 continue
             leader_var = ctx.adult_crew.get((leader.name, *key))
             if leader_var is not None:
@@ -137,7 +141,7 @@ def enforce_friend_separation_constraint(ctx: ModelContext) -> None:
         for friend in choices:
             if friend in ctx.youth_dict:
                 pair = cast(tuple[str, str], tuple(sorted([youth.name, friend])))
-                if pair in processed_youth_pairs:
+                if pair in processed_youth_pairs or ctx.pre_placed.issuperset(pair):
                     continue
                 processed_youth_pairs.add(pair)
                 for center in ctx.centers:
@@ -164,6 +168,11 @@ def enforce_friend_center_constraint(ctx: ModelContext) -> None:
             c for c in choices if c is not None and c not in ctx.youth_dict and c in ctx.leaders_by_name
         ]
         if not youth_choices and not adult_choices:
+            continue
+        everyone_pre_placed = ctx.pre_placed.issuperset([youth.name, *youth_choices]) and all(
+            ctx.leaders_by_name[adult].placement == PlacementMode.FIXED for adult in adult_choices
+        )
+        if everyone_pre_placed:
             continue
 
         for center in ctx.centers:
@@ -196,7 +205,7 @@ def enforce_anti_buddy_constraint(ctx: ModelContext) -> None:
             if anti not in ctx.youth_dict:
                 continue
             pair = cast(tuple[str, str], tuple(sorted([youth.name, anti])))
-            if pair in processed:
+            if pair in processed or ctx.pre_placed.issuperset(pair):
                 continue
             processed.add(pair)
             for center in ctx.centers:
@@ -255,7 +264,7 @@ def enforce_crew_headcount(ctx: ModelContext) -> None:
 
             youth_terms = [
                 ctx.person_crew[(y.name, center.name, crew.name)]
-                for y in ctx.youth_list
+                for y in ctx.regular_youth
                 if (y.name, center.name, crew.name) in ctx.person_crew
             ]
 
@@ -293,6 +302,13 @@ def enforce_new_requires_vet(ctx: ModelContext) -> None:
             sum_new = pre_new + sum(flex_new)
             sum_vet = pre_vet + sum(flex_vet)
 
+            if pre_new and not pre_vet and not flex_vet:
+                new_leaders = [leader.name for leader in crew.adults if leader.history == 'N']
+                raise ValueError(
+                    f'Crew {center.name}/{crew.name} has new leaders {new_leaders} but no known vet can join it. '
+                    'Fill in history on the crews CSV or move a vet to this crew.'
+                )
+
             if isinstance(sum_new, int):
                 if sum_new == 0:
                     continue
@@ -313,8 +329,8 @@ def break_symmetry_unassigned_adults(ctx: ModelContext) -> None:
     and Young Adults form separate groups via the ``role`` key, so the rule
     never mixes them.
 
-    Leaders named by a youth (parent, buddy pick, past leader) carry their own
-    constraints, so they are not interchangeable and are left out.
+    Leaders with a buddy form, or named by a youth (parent, buddy pick, past
+    leader), carry their own constraints, so they are left out.
     """
     if not ctx.unassigned_adults:
         return
@@ -325,14 +341,14 @@ def break_symmetry_unassigned_adults(ctx: ModelContext) -> None:
     if len(flat_crews) <= 1:
         return
 
-    named_by_youth: set[str | None] = set()
+    not_interchangeable: set[str | None] = set()
     for youth in ctx.youth_list:
-        named_by_youth.update(youth.parent_names_list, youth.past_leaders)
-        named_by_youth.update((youth.first_choice, youth.second_choice, youth.third_choice))
+        not_interchangeable.update(youth.parent_names_list, youth.past_leaders)
+        not_interchangeable.update((youth.name, youth.first_choice, youth.second_choice, youth.third_choice))
 
     groups: dict[tuple[str, str | None, str | None], list[Leader]] = {}
     for leader in ctx.unassigned_adults:
-        if leader.name in named_by_youth:
+        if leader.name in not_interchangeable:
             continue
         groups.setdefault((leader.role, leader.gender, leader.history), []).append(leader)
 

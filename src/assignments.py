@@ -17,15 +17,11 @@ type Placement = tuple[str, str]
 class Assignments:
     """Maps each placed person to ``(center, crew)``.
 
-    Youth and leaders are kept apart so a name on both rosters keeps both placements.
+    Young Adults are leaders, even when they have a buddy form.
     """
 
     youth: dict[str, Placement]
     leaders: dict[str, Placement]
-
-    @property
-    def youth_centers(self) -> dict[str, str]:
-        return {name: center for name, (center, _crew) in self.youth.items()}
 
     @property
     def name_to_center(self) -> dict[str, str]:

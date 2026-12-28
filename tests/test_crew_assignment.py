@@ -10,6 +10,7 @@ from src.data_loaders import (
     get_historical_youth_leaders,
     get_youth_from_buddy_form_df,
 )
+from src.assignments import extract_assignments
 from src.config import Config
 from src.linear_program.lp_model import create_crew_assignment_model
 from src.models import Youth, Center
@@ -68,21 +69,12 @@ def test_data() -> dict[str, Any]:
 
 @pytest.fixture(scope="module")
 def assignments(test_data: dict[str, Any]) -> dict[str, tuple[str, str]]:
-    """Extract youth assignments (name -> (center, crew))."""
-    solver = test_data["solver"]
-    person_crew = test_data["person_crew"]
-    centers = test_data["centers"]
-    youth_list = test_data["youth_list"]
-    
-    result = {}
-    for youth in youth_list:
-        for center in centers:
-            for crew in center.crews:
-                key = (youth.name, center.name, crew.name)
-                if key in person_crew and solver.Value(person_crew[key]) == 1:
-                    result[youth.name] = (center.name, crew.name)
-                    break
-    return result
+    """Map everyone with a buddy form to their (center, crew)."""
+    placed = extract_assignments(
+        test_data["solver"], test_data["person_crew"], test_data["adult_crew"], test_data["centers"]
+    )
+    everyone = placed.leaders | placed.youth
+    return {youth.name: everyone[youth.name] for youth in test_data["youth_list"]}
 
 
 @pytest.fixture(scope="module")
@@ -139,34 +131,12 @@ def test_basic_assignments(
         assert crew is not None, f"Youth {youth.name} has no crew"
 
 
-def test_young_adults_in_correct_crews(
+def test_pre_placed_young_adult_with_buddy_form_keeps_one_spot(
     test_data: dict[str, Any], assignments: dict[str, tuple[str, str]]
 ) -> None:
-    """Verify young adults are assigned to their pre-assigned crews."""
-    youth_list = test_data["youth_list"]
-    centers = test_data["centers"]
-    young_adults = [y for y in youth_list if y.role == "Young Adult"]
-    
-    for ya in young_adults:
-        assigned_center, assigned_crew = assignments[ya.name]
-        
-        # Find the crew they should be in
-        expected_crew = None
-        expected_center = None
-        for center in centers:
-            for crew in center.crews:
-                if ya.name in crew.adult_names:
-                    expected_center = center.name
-                    expected_crew = crew.name
-                    break
-        
-        assert (
-            expected_center is not None
-        ), f"Young adult {ya.name} not found in any crew"
-        assert (
-            assigned_center == expected_center
-        ), f"Young adult {ya.name} in wrong center"
-        assert assigned_crew == expected_crew, f"Young adult {ya.name} in wrong crew"
+    """Maya Young is a pre-placed Young Adult who also filled out a buddy form."""
+    assert assignments["Maya Young"] == ("Nicholas", "N02")
+    assert not any(name == "Maya Young" for name, _center, _crew in test_data["person_crew"])
 
 
 def test_crew_sizes(
@@ -184,8 +154,9 @@ def test_crew_sizes(
     youth_list = test_data["youth_list"]
 
     crew_counts: dict[tuple[str, str], int] = {}
+    youth_names = {name for name, _center, _crew in test_data["person_crew"]}
     for youth in youth_list:
-        if youth.role != "Youth":
+        if youth.name not in youth_names:
             continue
         center, crew = assignments[youth.name]
         crew_counts[(center, crew)] = crew_counts.get((center, crew), 0) + 1
@@ -258,9 +229,9 @@ def test_parent_constraints(
             for adult in crew.adults:
                 parent_locations[adult.name] = (center.name, crew.name)
     
-    # Check youth with parents
+    # Check youth with parents. A pre-placed Young Adult may share a pre-placed parent's crew.
     for youth in youth_list:
-        if youth.parent_names_list:
+        if youth.parent_names_list and youth.name not in parent_locations:
             youth_center, youth_crew = assignments[youth.name]
             
             for parent_name in youth.parent_names_list:

@@ -38,6 +38,7 @@ from src.dashboard import render_center_dashboard
 from src.data_loaders import (
     all_friends_are_valid,
     all_parents_are_valid,
+    fill_young_adults_from_buddy_forms,
     get_centers_from_adults_df,
     get_historical_youth_leaders,
     get_youth_from_buddy_form_df,
@@ -101,13 +102,13 @@ def _write_reports(
 ) -> None:
     """Print the summaries and render the dashboard and cluster visuals for one run folder."""
     assignments_csv = run_dir / f'assignments_{year}.csv'
-    youth_centers = assignments.youth_centers
+    name_to_center = assignments.name_to_center
     center_names = [center.name for center in centers]
 
     print_crew_assignments(assignments, youth_list, centers)
 
-    friend_scores, average_score = calculate_friend_scores(youth_list, youth_centers, center_names)
-    buddy_match_counts = calculate_friend_match_buckets(youth_list, youth_centers, center_names)
+    friend_scores, average_score = calculate_friend_scores(youth_list, name_to_center, center_names)
+    buddy_match_counts = calculate_friend_match_buckets(youth_list, name_to_center, center_names)
     render_center_dashboard(
         assignments_csv=assignments_csv,
         output_path=run_dir / f'center_dashboard_{year}.png',
@@ -286,6 +287,9 @@ def main() -> None:
     youth_df = pl.read_csv(CLEAN_DATA_DIR / f'buddies_{year}.csv')
     youth_list = get_youth_from_buddy_form_df(youth_df)
     centers, center_only_adults, unassigned_adults = get_centers_from_adults_df(adult_crew_df, center_configs)
+    pre_placed_leaders = [leader for center in centers for crew in center.crews for leader in crew.adults]
+    all_leaders = [*pre_placed_leaders, *center_only_adults, *unassigned_adults]
+    fill_young_adults_from_buddy_forms(all_leaders, youth_list)
 
     historical_path = CLEAN_DATA_DIR / 'historical_crews.csv'
     if historical_path.is_file():
@@ -312,7 +316,7 @@ def main() -> None:
 
     print('\nInitial Data:')
     print(f'Buddy picks referencing Adult/YA leaders (not buddy-roster youths): {adult_only_buddy_picks}')
-    print(f'Total youth: {len(youth_list)}')
+    print(f'Buddy forms: {len(youth_list)}')
     print(f'Youth with parents: {len([y for y in youth_list if y.parent_name])}')
     print(f'Youth with siblings: {len([y for y in youth_list if y.siblings_list])}')
     print(f'Centers: {[(c.name, len(c.crews)) for c in centers]}')
